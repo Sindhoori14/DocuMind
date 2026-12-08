@@ -1,0 +1,98 @@
+"""Tests for invitations, user profile, and private S3 storage key layouts."""
+
+from __future__ import annotations
+
+import uuid
+from unittest.mock import MagicMock
+
+from httpx import AsyncClient
+
+from app.core.storage import S3StorageClient, build_quarantine_key, build_vault_key
+
+
+async def test_invitation_lifecycle_and_email_enforcement(api_client: AsyncClient) -> None:
+    owner = await api_client.post(
+        "/api/v1/auth/register",
+        json={
+            "email": "boss@org.io",
+            "password": "StrongPassword!123",
+            "full_name": "Boss User",
+            "organization_name": "Org IO",
+        },
+    )
+    owner_token = owner.json()["access_token"]
+    org_id = owner.json()["user"]["active_organization"]["id"]
+
+    inv_resp = await api_client.post(
+        "/api/v1/organizations/current/invitations",
+        headers={"Authorization": f"Bearer {owner_token}", "X-Organization-ID": org_id},
+        json={"email": "invitee@org.io", "org_role": "member"},
+    )
+    assert inv_resp.status_code == 201
+    invite_token = inv_resp.json()["invite_token"]
+
+    # Register a separate user with different email -> acceptance must be denied
+    wrong_user = await api_client.post(
+        "/api/v1/auth/register",
+        json={
+            "email": "other@org.io",
+            "password": "StrongPassword!123",
+            "full_name": "Other User",
+            "organization_name": "Other Org",
+        },
+    )
+    wrong_resp = await api_client.post(
+        "/api/v1/invitations/accept",
+        headers={"Authorization": f"Bearer {wrong_user.json()['access_token']}"},
+        json={"token": invite_token},
+    )
+    assert wrong_resp.status_code == 403
+
+    # Register matching invitee email and accept
+    invitee = await api_client.post(
+        "/api/v1/auth/register",
+        json={
+            "email": "invitee@org.io",
+            "password": "StrongPassword!123",
+            "full_name": "Invitee User",
+            "organization_name": "Temp Org",
+        },
+    )
+    invitee_token = invitee.json()["access_token"]
+    accept_resp = await api_client.post(
+        "/api/v1/invitations/accept",
+        headers={"Authorization": f"Bearer {invitee_token}"},
+        json={"token": invite_token},
+    )
+    assert accept_resp.status_code == 200
+    assert accept_resp.json()["organization_id"] == org_id
+
+    # Profile update
+    prof = await api_client.patch(
+        "/api/v1/users/me",
+        headers={"Authorization": f"Bearer {invitee_token}"},
+        json={"full_name": "Invitee Updated"},
+    )
+    assert prof.status_code == 200
+    assert prof.json()["full_name"] == "Invitee Updated"
+
+
+def test_storage_key_prefixes_and_promotion(monkeypatch: object) -> None:
+    org_id, ws_id, doc_id, upload_id, obj_id = (uuid.uuid4() for _ in range(5))
+    q_key = build_quarantine_key(organization_id=org_id, upload_id=upload_id, object_uuid=obj_id)
+    v_key = build_vault_key(
+        organization_id=org_id,
+        workspace_id=ws_id,
+        document_id=doc_id,
+        version_number=2,
+        object_uuid=obj_id,
+    )
+    assert q_key.startswith(f"quarantine/{org_id}/")
+    assert v_key.startswith(f"vault/{org_id}/{ws_id}/{doc_id}/v2/")
+
+    mock_boto = MagicMock()
+    monkeypatch.setattr("app.core.storage.boto3.client", lambda *a, **kw: mock_boto)  # type: ignore[attr-defined]
+    storage = S3StorageClient()
+    storage.promote_to_vault(q_key, v_key)
+    mock_boto.copy_object.assert_called_once()
+    mock_boto.delete_object.assert_called_once_with(Bucket="documind-storage", Key=q_key)
