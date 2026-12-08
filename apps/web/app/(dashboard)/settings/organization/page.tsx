@@ -1,0 +1,150 @@
+"use client";
+
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useState } from "react";
+import { RoleGate } from "@/components/auth/role-gate";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { Alert, Label } from "@/components/ui/feedback";
+import { Input } from "@/components/ui/input";
+import { ApiClientError, apiFetch } from "@/lib/api-client";
+import { useAuthStore } from "@/stores/auth-store";
+import type { InvitationOut, OrganizationMemberOut } from "@/types/api";
+
+export default function OrganizationSettingsPage() {
+  const queryClient = useQueryClient();
+  const orgId = useAuthStore((s) => s.activeOrganizationId);
+  const accessToken = useAuthStore((s) => s.accessToken);
+
+  const [inviteEmail, setInviteEmail] = useState("");
+  const [inviteRole, setInviteRole] = useState<"member" | "admin">("member");
+  const [createdToken, setCreatedToken] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  const { data: members = [] } = useQuery({
+    queryKey: ["org-members", orgId],
+    queryFn: () => apiFetch<OrganizationMemberOut[]>("/organizations/current/members"),
+    enabled: Boolean(orgId && accessToken),
+  });
+
+  const { data: invitations = [] } = useQuery({
+    queryKey: ["org-invitations", orgId],
+    queryFn: () => apiFetch<InvitationOut[]>("/organizations/current/invitations"),
+    enabled: Boolean(orgId && accessToken),
+  });
+
+  const sendInvite = useMutation({
+    mutationFn: () =>
+      apiFetch<InvitationOut>("/organizations/current/invitations", {
+        method: "POST",
+        body: JSON.stringify({ email: inviteEmail, org_role: inviteRole }),
+      }),
+    onSuccess: (created) => {
+      setInviteEmail("");
+      setError(null);
+      setCreatedToken(created.invite_token ?? null);
+      queryClient.invalidateQueries({ queryKey: ["org-invitations", orgId] });
+    },
+    onError: (err) => {
+      setError(err instanceof ApiClientError ? err.message : "Failed to send invitation");
+    },
+  });
+
+  return (
+    <RoleGate
+      allowedOrgRoles={["owner", "admin"]}
+      fallback={<Alert variant="destructive">Organization admin access is required.</Alert>}
+    >
+      <div className="space-y-6">
+        <h1 className="text-2xl font-bold text-slate-900">Organization & Members</h1>
+
+        <Card>
+          <CardHeader>
+            <CardTitle>Invite Team Member</CardTitle>
+            <CardDescription>Generate a single-use invitation token for a colleague.</CardDescription>
+          </CardHeader>
+          <CardContent>
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                sendInvite.mutate();
+              }}
+              className="flex flex-col gap-3 sm:flex-row sm:items-end"
+            >
+              <div className="flex-1 space-y-1.5">
+                <Label htmlFor="invite-email">Email Address</Label>
+                <Input
+                  id="invite-email"
+                  type="email"
+                  value={inviteEmail}
+                  onChange={(e) => setInviteEmail(e.target.value)}
+                  placeholder="colleague@acme.com"
+                  required
+                />
+              </div>
+              <div className="space-y-1.5">
+                <Label htmlFor="invite-role">Role</Label>
+                <select
+                  id="invite-role"
+                  value={inviteRole}
+                  onChange={(e) => setInviteRole(e.target.value as "member" | "admin")}
+                  className="h-10 rounded-md border border-slate-300 bg-white px-3 text-sm"
+                >
+                  <option value="member">Member</option>
+                  <option value="admin">Admin</option>
+                </select>
+              </div>
+              <Button type="submit" disabled={sendInvite.isPending}>
+                Create Invite
+              </Button>
+            </form>
+            {error && <Alert variant="destructive" className="mt-3">{error}</Alert>}
+            {createdToken && (
+              <Alert variant="success" className="mt-3">
+                Invitation created. Single-use token: <code className="font-mono">{createdToken}</code>
+              </Alert>
+            )}
+          </CardContent>
+        </Card>
+
+        <Card>
+          <CardHeader>
+            <CardTitle>Organization Members ({members.length})</CardTitle>
+          </CardHeader>
+          <CardContent className="space-y-2">
+            {members.map((m) => (
+              <div
+                key={m.id}
+                className="flex items-center justify-between rounded-md border border-slate-200 px-3 py-2 text-sm"
+              >
+                <div>
+                  <p className="font-medium text-slate-900">{m.full_name}</p>
+                  <p className="text-xs text-slate-500">{m.email}</p>
+                </div>
+                <Badge variant="secondary">{m.org_role}</Badge>
+              </div>
+            ))}
+          </CardContent>
+        </Card>
+
+        <Card>
+          <CardHeader>
+            <CardTitle>Invitations ({invitations.length})</CardTitle>
+          </CardHeader>
+          <CardContent className="space-y-2">
+            {invitations.map((inv) => (
+              <div
+                key={inv.id}
+                className="flex items-center justify-between rounded-md border border-slate-200 px-3 py-2 text-sm"
+              >
+                <span>{inv.email}</span>
+                <Badge variant={inv.status === "accepted" ? "success" : "default"}>{inv.status}</Badge>
+              </div>
+            ))}
+          </CardContent>
+        </Card>
+      </div>
+    </RoleGate>
+  );
+}
