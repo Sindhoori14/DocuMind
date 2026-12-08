@@ -1,0 +1,120 @@
+"""Organization and membership REST endpoints."""
+
+from __future__ import annotations
+
+from uuid import UUID
+
+from fastapi import APIRouter, Depends, status
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.auth.dependencies import AuthPrincipal, get_current_user
+from app.auth.models import User
+from app.auth.schemas import OrganizationSummary
+from app.core.database import get_db_session
+from app.rbac.dependencies import require_org_permission
+from app.tenancy.models import Organization, OrganizationMembership
+from app.tenancy.schemas import (
+    OrganizationMemberOut,
+    OrganizationMemberUpdate,
+    OrganizationOut,
+    OrganizationUpdate,
+)
+from app.tenancy.service import (
+    get_current_organization,
+    list_organization_members,
+    remove_organization_member,
+    update_organization,
+    update_organization_member,
+)
+
+router = APIRouter(prefix="/organizations", tags=["organizations"])
+
+
+@router.get("", response_model=list[OrganizationSummary])
+async def list_my_organizations(
+    user: User = Depends(get_current_user),
+    session: AsyncSession = Depends(get_db_session),
+) -> list[OrganizationSummary]:
+    rows = (
+        await session.execute(
+            select(Organization, OrganizationMembership.org_role)
+            .join(OrganizationMembership, OrganizationMembership.organization_id == Organization.id)
+            .where(
+                OrganizationMembership.user_id == user.id,
+                OrganizationMembership.status == "active",
+            )
+        )
+    ).all()
+    return [
+        OrganizationSummary(id=org.id, name=org.name, slug=org.slug, org_role=role)
+        for org, role in rows
+    ]
+
+
+@router.get("/current", response_model=OrganizationOut)
+async def get_organization_endpoint(
+    principal: AuthPrincipal = Depends(require_org_permission("org:read")),
+    session: AsyncSession = Depends(get_db_session),
+) -> OrganizationOut:
+    assert principal.organization_id is not None
+    org = await get_current_organization(session, principal.organization_id)
+    return OrganizationOut(
+        id=org.id,
+        name=org.name,
+        slug=org.slug,
+        org_perm_epoch=org.org_perm_epoch,
+        settings_json=org.settings_json,
+    )
+
+
+@router.patch("/current", response_model=OrganizationOut)
+async def patch_organization_endpoint(
+    payload: OrganizationUpdate,
+    principal: AuthPrincipal = Depends(require_org_permission("org:manage")),
+    session: AsyncSession = Depends(get_db_session),
+) -> OrganizationOut:
+    assert principal.organization_id is not None
+    org = await update_organization(session, principal.organization_id, payload)
+    return OrganizationOut(
+        id=org.id,
+        name=org.name,
+        slug=org.slug,
+        org_perm_epoch=org.org_perm_epoch,
+        settings_json=org.settings_json,
+    )
+
+
+@router.get("/current/members", response_model=list[OrganizationMemberOut])
+async def list_members_endpoint(
+    principal: AuthPrincipal = Depends(require_org_permission("org:read")),
+    session: AsyncSession = Depends(get_db_session),
+) -> list[OrganizationMemberOut]:
+    assert principal.organization_id is not None
+    return await list_organization_members(session, principal.organization_id)
+
+
+@router.patch("/current/members/{user_id}", response_model=OrganizationMemberOut)
+async def update_member_endpoint(
+    user_id: UUID,
+    payload: OrganizationMemberUpdate,
+    principal: AuthPrincipal = Depends(require_org_permission("org:manage")),
+    session: AsyncSession = Depends(get_db_session),
+) -> OrganizationMemberOut:
+    assert principal.organization_id is not None
+    return await update_organization_member(session, principal.organization_id, user_id, payload)
+
+
+@router.delete("/current/members/{user_id}", status_code=status.HTTP_204_NO_CONTENT)
+async def delete_member_endpoint(
+    user_id: UUID,
+    principal: AuthPrincipal = Depends(require_org_permission("org:manage")),
+    session: AsyncSession = Depends(get_db_session),
+) -> None:
+    assert principal.organization_id is not None
+    await remove_organization_member(
+        session,
+        principal.organization_id,
+        user_id,
+        principal.user.id,
+    )
