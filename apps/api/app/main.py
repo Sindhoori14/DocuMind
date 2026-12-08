@@ -7,10 +7,16 @@ import uuid
 from fastapi import FastAPI, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
 
+from app.audit.router import router as audit_router
+from app.auth.router import router as auth_router
 from app.core.config import Settings, get_settings
 from app.core.exceptions import register_exception_handlers
 from app.core.logging import configure_logging, request_id_ctx
 from app.health.router import router as health_router
+from app.rbac.router import router as rbac_router
+from app.tenancy.router import router as tenancy_router
+from app.users.router import router as users_router
+from app.workspaces.router import router as workspaces_router
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:
@@ -46,6 +52,14 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     register_exception_handlers(app)
     app.include_router(health_router)
+
+    v1_prefix = cfg.api_v1_prefix
+    app.include_router(auth_router, prefix=v1_prefix)
+    app.include_router(tenancy_router, prefix=v1_prefix)
+    app.include_router(rbac_router, prefix=v1_prefix)
+    app.include_router(workspaces_router, prefix=v1_prefix)
+    app.include_router(users_router, prefix=v1_prefix)
+    app.include_router(audit_router, prefix=v1_prefix)
     return app
 
 

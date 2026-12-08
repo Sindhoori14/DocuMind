@@ -10,8 +10,14 @@ from sqlalchemy import pool
 from sqlalchemy.engine import Connection
 from sqlalchemy.ext.asyncio import async_engine_from_config
 
+from app.audit.models import AuditLog, ExternalDelivery, OutboxEvent, ProcessedEvent  # noqa: F401
+from app.auth.models import RefreshToken, User  # noqa: F401
 from app.core.config import get_settings
 from app.core.models import Base
+from app.rbac.models import Permission, Role, RolePermission  # noqa: F401
+from app.tenancy.models import Organization, OrganizationMembership  # noqa: F401
+from app.users.models import Invitation  # noqa: F401
+from app.workspaces.models import Workspace, WorkspaceMembership  # noqa: F401
 
 config = context.config
 if config.config_file_name is not None:
