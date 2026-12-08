@@ -1,0 +1,52 @@
+"""DocuMind FastAPI application factory."""
+
+from __future__ import annotations
+
+import uuid
+
+from fastapi import FastAPI, Request, Response
+from fastapi.middleware.cors import CORSMiddleware
+
+from app.core.config import Settings, get_settings
+from app.core.exceptions import register_exception_handlers
+from app.core.logging import configure_logging, request_id_ctx
+from app.health.router import router as health_router
+
+
+def create_app(settings: Settings | None = None) -> FastAPI:
+    """Create and configure a FastAPI instance."""
+    cfg = settings or get_settings()
+    configure_logging("DEBUG" if cfg.debug else "INFO")
+
+    app = FastAPI(
+        title=cfg.app_name,
+        version="0.1.0",
+        docs_url=f"{cfg.api_v1_prefix}/docs",
+        openapi_url=f"{cfg.api_v1_prefix}/openapi.json",
+    )
+
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=cfg.cors_origins,
+        allow_credentials=True,
+        allow_methods=["*"],
+        allow_headers=["*"],
+    )
+
+    @app.middleware("http")
+    async def request_id_middleware(request: Request, call_next: object) -> Response:
+        req_id = request.headers.get("X-Request-ID") or f"req_{uuid.uuid4().hex[:16]}"
+        token = request_id_ctx.set(req_id)
+        try:
+            response: Response = await call_next(request)  # type: ignore[operator]
+            response.headers["X-Request-ID"] = req_id
+            return response
+        finally:
+            request_id_ctx.reset(token)
+
+    register_exception_handlers(app)
+    app.include_router(health_router)
+    return app
+
+
+app = create_app()
