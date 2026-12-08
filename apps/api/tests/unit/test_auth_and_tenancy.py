@@ -1,0 +1,110 @@
+"""Tests for authentication, JWT auth_epoch, refresh rotation, CSRF, and org isolation."""
+
+from __future__ import annotations
+
+from httpx import AsyncClient
+
+from app.core.config import get_settings
+
+
+async def _register_org_owner(
+    client: AsyncClient,
+    *,
+    email: str,
+    org_name: str,
+    password: str = "EnterprisePass!2026",
+) -> tuple[str, str, str]:
+    resp = await client.post(
+        "/api/v1/auth/register",
+        json={
+            "email": email,
+            "password": password,
+            "full_name": "Test Owner",
+            "organization_name": org_name,
+        },
+    )
+    assert resp.status_code == 201, resp.text
+    data = resp.json()
+    return (
+        data["access_token"],
+        data["user"]["active_organization"]["id"],
+        data["user"]["id"],
+    )
+
+
+async def test_register_login_refresh_and_reuse_revocation(api_client: AsyncClient) -> None:
+    cfg = get_settings()
+    token1, org_id, _ = await _register_org_owner(
+        api_client,
+        email="alice@acme.com",
+        org_name="Acme Corp",
+    )
+
+    me_resp = await api_client.get(
+        "/api/v1/auth/me",
+        headers={"Authorization": f"Bearer {token1}"},
+    )
+    assert me_resp.status_code == 200
+    assert me_resp.json()["email"] == "alice@acme.com"
+
+    # Refresh without CSRF header must fail 403
+    no_csrf = await api_client.post("/api/v1/auth/refresh")
+    assert no_csrf.status_code == 403
+
+    csrf_cookie = api_client.cookies.get(cfg.csrf_cookie_name)
+    old_refresh = api_client.cookies.get(cfg.refresh_cookie_name)
+    assert csrf_cookie and old_refresh
+
+    # Valid refresh rotates token
+    ref_resp = await api_client.post(
+        "/api/v1/auth/refresh",
+        headers={cfg.csrf_header_name: csrf_cookie, "X-Organization-ID": org_id},
+    )
+    assert ref_resp.status_code == 200
+    new_access = ref_resp.json()["access_token"]
+    assert new_access
+
+    # Replay the old refresh token -> triggers family revocation + auth_epoch bump
+    api_client.cookies.set(cfg.refresh_cookie_name, old_refresh)
+    new_csrf = api_client.cookies.get(cfg.csrf_cookie_name) or csrf_cookie
+    replay_resp = await api_client.post(
+        "/api/v1/auth/refresh",
+        headers={cfg.csrf_header_name: new_csrf},
+    )
+    assert replay_resp.status_code == 401
+    assert replay_resp.json()["error"]["code"] == "REFRESH_TOKEN_REUSE_DETECTED"
+
+    # Previously issued access token is now rejected because auth_epoch incremented
+    revoked_me = await api_client.get(
+        "/api/v1/auth/me",
+        headers={"Authorization": f"Bearer {new_access}"},
+    )
+    assert revoked_me.status_code == 401
+    assert revoked_me.json()["error"]["code"] == "SESSION_REVOKED"
+
+
+async def test_cross_organization_access_rejected(api_client: AsyncClient) -> None:
+    token_a, org_a, _ = await _register_org_owner(
+        api_client,
+        email="owner-a@alpha.io",
+        org_name="Alpha Org",
+    )
+    _, org_b, _ = await _register_org_owner(
+        api_client,
+        email="owner-b@beta.io",
+        org_name="Beta Org",
+    )
+
+    ok_resp = await api_client.get(
+        "/api/v1/organizations/current",
+        headers={"Authorization": f"Bearer {token_a}", "X-Organization-ID": org_a},
+    )
+    assert ok_resp.status_code == 200
+    assert ok_resp.json()["name"] == "Alpha Org"
+
+    denied_resp = await api_client.get(
+        "/api/v1/organizations/current",
+        headers={"Authorization": f"Bearer {token_a}", "X-Organization-ID": org_b},
+    )
+    assert denied_resp.status_code == 403
+    assert denied_resp.json()["error"]["code"] == "ORGANIZATION_ACCESS_DENIED"
