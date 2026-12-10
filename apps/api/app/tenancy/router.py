@@ -75,7 +75,12 @@ async def patch_organization_endpoint(
     session: AsyncSession = Depends(get_db_session),
 ) -> OrganizationOut:
     assert principal.organization_id is not None
-    org = await update_organization(session, principal.organization_id, payload)
+    org = await update_organization(
+        session,
+        principal.organization_id,
+        payload,
+        actor_user_id=principal.user.id,
+    )
     return OrganizationOut(
         id=org.id,
         name=org.name,
@@ -102,7 +107,13 @@ async def update_member_endpoint(
     session: AsyncSession = Depends(get_db_session),
 ) -> OrganizationMemberOut:
     assert principal.organization_id is not None
-    return await update_organization_member(session, principal.organization_id, user_id, payload)
+    return await update_organization_member(
+        session,
+        principal.organization_id,
+        user_id,
+        payload,
+        actor_user_id=principal.user.id,
+    )
 
 
 @router.delete("/current/members/{user_id}", status_code=status.HTTP_204_NO_CONTENT)
