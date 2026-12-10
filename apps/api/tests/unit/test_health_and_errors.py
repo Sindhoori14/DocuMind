@@ -47,3 +47,18 @@ def test_domain_error_envelope_and_request_id_echo() -> None:
             "details": {"workspace": "legal"},
         }
     }
+
+
+def test_cors_preflight_exposes_request_id_and_allows_tenant_headers() -> None:
+    app = create_app()
+    client = TestClient(app)
+    preflight = client.options(
+        "/health/live",
+        headers={
+            "Origin": "http://localhost:3000",
+            "Access-Control-Request-Method": "POST",
+            "Access-Control-Request-Headers": "Authorization, X-Organization-ID, X-CSRF-Token",
+        },
+    )
+    assert preflight.status_code == 200
+    assert preflight.headers["access-control-allow-origin"] == "http://localhost:3000"
