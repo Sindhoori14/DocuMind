@@ -6,7 +6,8 @@ import uuid
 
 import pytest
 
-from app.core.database import set_tenant_context
+from app.core.database import set_tenant_context, tenant_transaction
+from app.core.logging import org_id_ctx
 from app.core.models import uuid7
 from app.core.rls import (
     hnsw_index_expression,
@@ -63,3 +64,16 @@ async def test_set_tenant_context_requires_active_transaction_and_uuid() -> None
         await set_tenant_context(_FakeSession(True), "not-a-uuid")  # type: ignore[arg-type]
     with pytest.raises(RuntimeError):
         await set_tenant_context(_FakeSession(False), uuid.uuid4())  # type: ignore[arg-type]
+
+
+async def test_tenant_transaction_resets_org_id_ctx() -> None:
+    from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
+
+    engine = create_async_engine("sqlite+aiosqlite:///:memory:")
+    factory = async_sessionmaker(engine, class_=AsyncSession, expire_on_commit=False)
+    org_id = uuid.uuid4()
+    assert org_id_ctx.get() == "-"
+    async with tenant_transaction(org_id, session_factory=factory):
+        assert org_id_ctx.get() == str(org_id)
+    assert org_id_ctx.get() == "-"
+    await engine.dispose()
