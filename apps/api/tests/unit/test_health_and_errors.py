@@ -47,3 +47,25 @@ def test_domain_error_envelope_and_request_id_echo() -> None:
             "details": {"workspace": "legal"},
         }
     }
+
+
+def test_json_log_formatter_redacts_sensitive_meta_keys() -> None:
+    import json
+    import logging
+
+    from app.core.logging import JsonLogFormatter
+
+    formatter = JsonLogFormatter()
+    record = logging.LogRecord(
+        name="documind.test",
+        level=logging.INFO,
+        pathname=__file__,
+        lineno=1,
+        msg="auth event",
+        args=(),
+        exc_info=None,
+    )
+    record.meta = {"authorization": "Bearer secret", "workspace_id": "ws-1"}
+    parsed = json.loads(formatter.format(record))
+    assert parsed["meta"]["authorization"] == "[REDACTED]"
+    assert parsed["meta"]["workspace_id"] == "ws-1"
