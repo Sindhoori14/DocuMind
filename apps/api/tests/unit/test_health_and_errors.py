@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from fastapi import FastAPI
+from fastapi import FastAPI, HTTPException
 from fastapi.testclient import TestClient
 
 from app.core.exceptions import DocuMindError
@@ -47,3 +47,23 @@ def test_domain_error_envelope_and_request_id_echo() -> None:
             "details": {"workspace": "legal"},
         }
     }
+
+
+def test_http_exception_forwards_custom_headers() -> None:
+    app: FastAPI = create_app()
+
+    @app.get("/rate-limited")
+    async def rate_limited() -> None:
+        raise HTTPException(
+            status_code=429,
+            detail="Too many requests",
+            headers={"Retry-After": "60", "X-RateLimit-Remaining": "0"},
+        )
+
+    client = TestClient(app)
+    resp = client.get("/rate-limited")
+    assert resp.status_code == 429
+    assert resp.headers["Retry-After"] == "60"
+    assert resp.headers["X-RateLimit-Remaining"] == "0"
+    assert resp.json()["error"]["code"] == "HTTP_429"
+    assert resp.json()["error"]["message"] == "Too many requests"
