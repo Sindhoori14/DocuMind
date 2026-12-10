@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import HomePage from "@/app/page";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { Card, CardContent, CardFooter, CardHeader, CardTitle } from "@/components/ui/card";
 
 describe("UI Foundation", () => {
   it("renders landing links and base primitives", () => {
@@ -21,5 +22,18 @@ describe("UI Foundation", () => {
     );
     expect(screen.getByRole("button", { name: "Save" })).toBeInTheDocument();
     expect(screen.getByText("Published")).toBeInTheDocument();
+  });
+
+  it("renders Card with CardFooter", () => {
+    render(
+      <Card>
+        <CardHeader>
+          <CardTitle>Title</CardTitle>
+        </CardHeader>
+        <CardContent>Body</CardContent>
+        <CardFooter>Footer Actions</CardFooter>
+      </Card>,
+    );
+    expect(screen.getByText("Footer Actions")).toBeInTheDocument();
   });
 });
