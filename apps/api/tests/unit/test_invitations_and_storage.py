@@ -96,3 +96,41 @@ def test_storage_key_prefixes_and_promotion(monkeypatch: object) -> None:
     storage.promote_to_vault(q_key, v_key)
     mock_boto.copy_object.assert_called_once()
     mock_boto.delete_object.assert_called_once_with(Bucket="documind-storage", Key=q_key)
+
+
+async def test_revoke_pending_invitation(api_client: AsyncClient) -> None:
+    owner = await api_client.post(
+        "/api/v1/auth/register",
+        json={
+            "email": "rev-owner@acme.com",
+            "password": "StrongPassword!123",
+            "full_name": "Rev Owner",
+            "organization_name": "Rev Org",
+        },
+    )
+    assert owner.status_code == 201
+    token = owner.json()["access_token"]
+    org_id = owner.json()["user"]["active_organization"]["id"]
+    headers = {"Authorization": f"Bearer {token}", "X-Organization-ID": org_id}
+
+    inv = await api_client.post(
+        "/api/v1/organizations/current/invitations",
+        headers=headers,
+        json={"email": "pending@acme.com", "org_role": "member"},
+    )
+    assert inv.status_code == 201
+    inv_id = inv.json()["id"]
+
+    del_resp = await api_client.delete(
+        f"/api/v1/organizations/current/invitations/{inv_id}",
+        headers=headers,
+    )
+    assert del_resp.status_code == 204
+
+    # Revoking an already-revoked invitation returns 409
+    dup_del = await api_client.delete(
+        f"/api/v1/organizations/current/invitations/{inv_id}",
+        headers=headers,
+    )
+    assert dup_del.status_code == 409
+    assert dup_del.json()["error"]["code"] == "INVITATION_NOT_PENDING"
