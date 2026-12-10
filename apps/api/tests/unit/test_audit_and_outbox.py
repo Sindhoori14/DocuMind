@@ -172,3 +172,30 @@ async def test_relay_pending_outbox_once_success_and_broker_failure(
     assert dispatched_ok == 1
     assert len(sent_calls) == 1
     assert sent_calls[0]["task_id"] == f"outbox-{ev_id}"
+
+
+async def test_outbox_dispatch_task_is_registered_and_idempotent(
+    db_session_factory: async_sessionmaker[AsyncSession],
+    monkeypatch: object,
+) -> None:
+    from app.audit import tasks as outbox_tasks
+
+    assert "documind.outbox.dispatch" in outbox_tasks.celery_app.tasks
+    monkeypatch.setattr(outbox_tasks, "get_session_factory", lambda: db_session_factory)  # type: ignore[attr-defined]
+
+    org_id = uuid.uuid4()
+    ev_id = uuid.uuid4()
+    first = await outbox_tasks._handle_dispatched_event(
+        event_id=str(ev_id),
+        organization_id=str(org_id),
+        event_type="workspace.created",
+        idempotency_key="k1",
+    )
+    second = await outbox_tasks._handle_dispatched_event(
+        event_id=str(ev_id),
+        organization_id=str(org_id),
+        event_type="workspace.created",
+        idempotency_key="k1",
+    )
+    assert first is True
+    assert second is False
