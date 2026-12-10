@@ -55,3 +55,9 @@ async def test_workspace_creation_custom_role_and_epoch_bumps(api_client: AsyncC
     ws_after = await api_client.get(f"/api/v1/workspaces/{ws['id']}", headers=headers)
     assert ws_after.status_code == 200
     assert ws_after.json()["perm_epoch"] == 2
+
+    logs = await api_client.get("/api/v1/admin/audit-logs", headers=headers)
+    assert logs.status_code == 200
+    actions = {e["action"] for e in logs.json()}
+    assert "role.created" in actions
+    assert "role.permissions_updated" in actions
