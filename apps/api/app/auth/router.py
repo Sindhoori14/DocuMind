@@ -9,9 +9,16 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth.dependencies import get_current_user, verify_csrf_for_cookie_mutation
 from app.auth.models import User
-from app.auth.schemas import LoginRequest, RegisterRequest, TokenResponse, UserSummary
+from app.auth.schemas import (
+    ChangePasswordRequest,
+    LoginRequest,
+    RegisterRequest,
+    TokenResponse,
+    UserSummary,
+)
 from app.auth.service import (
     authenticate_user,
+    change_user_password,
     register_user_and_org,
     revoke_refresh_token_family,
     rotate_refresh_token,
@@ -125,4 +132,19 @@ async def me(user: User = Depends(get_current_user)) -> UserSummary:
         full_name=user.full_name,
         is_active=user.is_active,
         active_organization=None,
+    )
+
+
+@router.post("/change-password", status_code=status.HTTP_204_NO_CONTENT)
+async def change_password(
+    payload: ChangePasswordRequest,
+    user: User = Depends(get_current_user),
+    session: AsyncSession = Depends(get_db_session),
+) -> None:
+    """Update the authenticated user's password and revoke prior sessions."""
+    await change_user_password(
+        session,
+        user=user,
+        current_password=payload.current_password,
+        new_password=payload.new_password,
     )
