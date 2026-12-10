@@ -108,3 +108,28 @@ async def test_cross_organization_access_rejected(api_client: AsyncClient) -> No
     )
     assert denied_resp.status_code == 403
     assert denied_resp.json()["error"]["code"] == "ORGANIZATION_ACCESS_DENIED"
+
+
+async def test_cannot_demote_or_suspend_last_owner(api_client: AsyncClient) -> None:
+    token, org_id, user_id = await _register_org_owner(
+        api_client,
+        email="last-owner@acme.com",
+        org_name="Last Owner Org",
+    )
+    headers = {"Authorization": f"Bearer {token}", "X-Organization-ID": org_id}
+
+    demote = await api_client.patch(
+        f"/api/v1/organizations/current/members/{user_id}",
+        headers=headers,
+        json={"org_role": "admin"},
+    )
+    assert demote.status_code == 409
+    assert demote.json()["error"]["code"] == "LAST_OWNER_REQUIRED"
+
+    suspend = await api_client.patch(
+        f"/api/v1/organizations/current/members/{user_id}",
+        headers=headers,
+        json={"status": "suspended"},
+    )
+    assert suspend.status_code == 409
+    assert suspend.json()["error"]["code"] == "LAST_OWNER_REQUIRED"
