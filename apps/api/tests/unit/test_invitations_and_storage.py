@@ -96,3 +96,42 @@ def test_storage_key_prefixes_and_promotion(monkeypatch: object) -> None:
     storage.promote_to_vault(q_key, v_key)
     mock_boto.copy_object.assert_called_once()
     mock_boto.delete_object.assert_called_once_with(Bucket="documind-storage", Key=q_key)
+
+
+async def test_list_invitations_pagination_and_status_filter(api_client: AsyncClient) -> None:
+    owner = await api_client.post(
+        "/api/v1/auth/register",
+        json={
+            "email": "invpage@acme.com",
+            "password": "StrongPassword!123",
+            "full_name": "Inv Page",
+            "organization_name": "Inv Page Org",
+        },
+    )
+    assert owner.status_code == 201
+    headers = {
+        "Authorization": f"Bearer {owner.json()['access_token']}",
+        "X-Organization-ID": owner.json()["user"]["active_organization"]["id"],
+    }
+
+    for idx in range(3):
+        resp = await api_client.post(
+            "/api/v1/organizations/current/invitations",
+            headers=headers,
+            json={"email": f"u{idx}@acme.com", "org_role": "member"},
+        )
+        assert resp.status_code == 201
+
+    page = await api_client.get(
+        "/api/v1/organizations/current/invitations?status=pending&limit=2&offset=0",
+        headers=headers,
+    )
+    assert page.status_code == 200
+    assert len(page.json()) == 2
+
+    accepted = await api_client.get(
+        "/api/v1/organizations/current/invitations?status=accepted",
+        headers=headers,
+    )
+    assert accepted.status_code == 200
+    assert accepted.json() == []
