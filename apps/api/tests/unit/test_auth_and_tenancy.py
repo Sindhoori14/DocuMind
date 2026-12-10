@@ -108,3 +108,26 @@ async def test_cross_organization_access_rejected(api_client: AsyncClient) -> No
     )
     assert denied_resp.status_code == 403
     assert denied_resp.json()["error"]["code"] == "ORGANIZATION_ACCESS_DENIED"
+
+
+async def test_organization_members_pagination(api_client: AsyncClient) -> None:
+    token, org_id, _ = await _register_org_owner(
+        api_client,
+        email="orgpage@acme.com",
+        org_name="Org Page",
+    )
+    headers = {"Authorization": f"Bearer {token}", "X-Organization-ID": org_id}
+
+    page1 = await api_client.get(
+        "/api/v1/organizations/current/members?limit=1&offset=0",
+        headers=headers,
+    )
+    assert page1.status_code == 200
+    assert len(page1.json()) == 1
+
+    page2 = await api_client.get(
+        "/api/v1/organizations/current/members?limit=1&offset=1",
+        headers=headers,
+    )
+    assert page2.status_code == 200
+    assert page2.json() == []
