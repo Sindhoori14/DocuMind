@@ -108,3 +108,17 @@ async def test_cross_organization_access_rejected(api_client: AsyncClient) -> No
     )
     assert denied_resp.status_code == 403
     assert denied_resp.json()["error"]["code"] == "ORGANIZATION_ACCESS_DENIED"
+
+
+async def test_leave_organization_rejects_last_owner(api_client: AsyncClient) -> None:
+    token, org_id, _ = await _register_org_owner(
+        api_client,
+        email="leave-owner@acme.com",
+        org_name="Leave Org",
+    )
+    resp = await api_client.post(
+        "/api/v1/organizations/current/leave",
+        headers={"Authorization": f"Bearer {token}", "X-Organization-ID": org_id},
+    )
+    assert resp.status_code == 409
+    assert resp.json()["error"]["code"] == "LAST_OWNER_REQUIRED"
