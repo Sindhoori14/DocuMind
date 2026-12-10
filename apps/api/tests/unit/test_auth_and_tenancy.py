@@ -108,3 +108,18 @@ async def test_cross_organization_access_rejected(api_client: AsyncClient) -> No
     )
     assert denied_resp.status_code == 403
     assert denied_resp.json()["error"]["code"] == "ORGANIZATION_ACCESS_DENIED"
+
+
+def test_register_rejects_whitespace_only_password() -> None:
+    import pytest
+    from pydantic import ValidationError
+
+    from app.auth.schemas import RegisterRequest
+
+    with pytest.raises(ValidationError, match="whitespace-only"):
+        RegisterRequest(
+            email="blankpass@acme.com",
+            password="            ",
+            full_name="Blank Pass",
+            organization_name="Blank Pass Org",
+        )
