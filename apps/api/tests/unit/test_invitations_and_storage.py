@@ -96,3 +96,73 @@ def test_storage_key_prefixes_and_promotion(monkeypatch: object) -> None:
     storage.promote_to_vault(q_key, v_key)
     mock_boto.copy_object.assert_called_once()
     mock_boto.delete_object.assert_called_once_with(Bucket="documind-storage", Key=q_key)
+
+
+async def test_expired_invitation_persists_expired_status(
+    api_client: AsyncClient,
+    db_session_factory: object,
+) -> None:
+    from datetime import UTC, datetime, timedelta
+
+    from sqlalchemy import update
+    from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+
+    from app.users.models import Invitation
+
+    owner = await api_client.post(
+        "/api/v1/auth/register",
+        json={
+            "email": "exp-owner@acme.com",
+            "password": "StrongPassword!123",
+            "full_name": "Exp Owner",
+            "organization_name": "Exp Org",
+        },
+    )
+    assert owner.status_code == 201
+    owner_headers = {
+        "Authorization": f"Bearer {owner.json()['access_token']}",
+        "X-Organization-ID": owner.json()["user"]["active_organization"]["id"],
+    }
+
+    inv = await api_client.post(
+        "/api/v1/organizations/current/invitations",
+        headers=owner_headers,
+        json={"email": "exp-user@acme.com", "org_role": "member"},
+    )
+    assert inv.status_code == 201
+    inv_id = uuid.UUID(inv.json()["id"])
+    inv_tok = inv.json()["invite_token"]
+
+    factory: async_sessionmaker[AsyncSession] = db_session_factory  # type: ignore[assignment]
+    async with factory() as session, session.begin():
+        await session.execute(
+            update(Invitation)
+            .where(Invitation.id == inv_id)
+            .values(expires_at=datetime.now(UTC) - timedelta(hours=1))
+        )
+
+    invitee = await api_client.post(
+        "/api/v1/auth/register",
+        json={
+            "email": "exp-user@acme.com",
+            "password": "StrongPassword!123",
+            "full_name": "Exp User",
+            "organization_name": "Exp User Org",
+        },
+    )
+    assert invitee.status_code == 201
+
+    acc = await api_client.post(
+        "/api/v1/invitations/accept",
+        headers={"Authorization": f"Bearer {invitee.json()['access_token']}"},
+        json={"token": inv_tok},
+    )
+    assert acc.status_code == 410
+    assert acc.json()["error"]["code"] == "INVITATION_EXPIRED"
+
+    list_resp = await api_client.get(
+        "/api/v1/organizations/current/invitations",
+        headers=owner_headers,
+    )
+    assert list_resp.status_code == 200
+    assert list_resp.json()[0]["status"] == "expired"
