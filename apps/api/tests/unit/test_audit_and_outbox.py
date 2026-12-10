@@ -172,3 +172,28 @@ async def test_relay_pending_outbox_once_success_and_broker_failure(
     assert dispatched_ok == 1
     assert len(sent_calls) == 1
     assert sent_calls[0]["task_id"] == f"outbox-{ev_id}"
+
+
+def test_relay_outbox_sweep_runs_repeatedly_across_event_loops(monkeypatch: object) -> None:
+    from app.audit import tasks as outbox_tasks
+
+    calls = 0
+
+    async def _fake_relay() -> int:
+        nonlocal calls
+        calls += 1
+        return 0
+
+    disposals = 0
+
+    async def _fake_dispose() -> None:
+        nonlocal disposals
+        disposals += 1
+
+    monkeypatch.setattr(outbox_tasks, "relay_pending_outbox_once", _fake_relay)  # type: ignore[attr-defined]
+    monkeypatch.setattr(outbox_tasks, "dispose_engine", _fake_dispose)  # type: ignore[attr-defined]
+
+    assert outbox_tasks.relay_outbox_sweep() == {"dispatched": 0}
+    assert outbox_tasks.relay_outbox_sweep() == {"dispatched": 0}
+    assert calls == 2
+    assert disposals == 2
