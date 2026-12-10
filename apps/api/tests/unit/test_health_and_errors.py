@@ -47,3 +47,13 @@ def test_domain_error_envelope_and_request_id_echo() -> None:
             "details": {"workspace": "legal"},
         }
     }
+
+
+def test_security_headers_present_on_responses() -> None:
+    app = create_app()
+    client = TestClient(app)
+    resp = client.get("/health/live")
+    assert resp.status_code == 200
+    assert resp.headers["X-Content-Type-Options"] == "nosniff"
+    assert resp.headers["X-Frame-Options"] == "DENY"
+    assert resp.headers["Referrer-Policy"] == "strict-origin-when-cross-origin"
