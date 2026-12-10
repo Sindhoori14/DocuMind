@@ -96,3 +96,8 @@ def test_storage_key_prefixes_and_promotion(monkeypatch: object) -> None:
     storage.promote_to_vault(q_key, v_key)
     mock_boto.copy_object.assert_called_once()
     mock_boto.delete_object.assert_called_once_with(Bucket="documind-storage", Key=q_key)
+
+    storage.delete_objects_batch([])
+    mock_boto.delete_objects.assert_not_called()
+    storage.delete_objects_batch([q_key, v_key])
+    mock_boto.delete_objects.assert_called_once()
