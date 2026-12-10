@@ -35,7 +35,7 @@ async def update_organization(
     if payload.name is not None:
         org.name = payload.name.strip()
     if payload.settings_json is not None:
-        org.settings_json = payload.settings_json
+        org.settings_json = {**(org.settings_json or {}), **payload.settings_json}
     await session.flush()
     return org
 

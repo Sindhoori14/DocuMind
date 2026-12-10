@@ -108,3 +108,27 @@ async def test_cross_organization_access_rejected(api_client: AsyncClient) -> No
     )
     assert denied_resp.status_code == 403
     assert denied_resp.json()["error"]["code"] == "ORGANIZATION_ACCESS_DENIED"
+
+
+async def test_organization_settings_json_merges_keys(api_client: AsyncClient) -> None:
+    token, org_id, _ = await _register_org_owner(
+        api_client,
+        email="settings-merge@acme.com",
+        org_name="Settings Merge",
+    )
+    headers = {"Authorization": f"Bearer {token}", "X-Organization-ID": org_id}
+
+    first = await api_client.patch(
+        "/api/v1/organizations/current",
+        headers=headers,
+        json={"settings_json": {"retention_days": 90, "sso_enabled": False}},
+    )
+    assert first.status_code == 200
+
+    second = await api_client.patch(
+        "/api/v1/organizations/current",
+        headers=headers,
+        json={"settings_json": {"sso_enabled": True}},
+    )
+    assert second.status_code == 200
+    assert second.json()["settings_json"] == {"retention_days": 90, "sso_enabled": True}
