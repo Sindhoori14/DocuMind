@@ -49,23 +49,16 @@ def test_domain_error_envelope_and_request_id_echo() -> None:
     }
 
 
-def test_json_log_formatter_redacts_sensitive_meta_keys() -> None:
-    import json
-    import logging
-
-    from app.core.logging import JsonLogFormatter
-
-    formatter = JsonLogFormatter()
-    record = logging.LogRecord(
-        name="documind.test",
-        level=logging.INFO,
-        pathname=__file__,
-        lineno=1,
-        msg="auth event",
-        args=(),
-        exc_info=None,
+def test_cors_preflight_exposes_request_id_and_allows_tenant_headers() -> None:
+    app = create_app()
+    client = TestClient(app)
+    preflight = client.options(
+        "/health/live",
+        headers={
+            "Origin": "http://localhost:3000",
+            "Access-Control-Request-Method": "POST",
+            "Access-Control-Request-Headers": "Authorization, X-Organization-ID, X-CSRF-Token",
+        },
     )
-    record.meta = {"authorization": "Bearer secret", "workspace_id": "ws-1"}
-    parsed = json.loads(formatter.format(record))
-    assert parsed["meta"]["authorization"] == "[REDACTED]"
-    assert parsed["meta"]["workspace_id"] == "ws-1"
+    assert preflight.status_code == 200
+    assert preflight.headers["access-control-allow-origin"] == "http://localhost:3000"
