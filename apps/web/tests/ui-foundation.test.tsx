@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import HomePage from "@/app/page";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
 
 describe("UI Foundation", () => {
   it("renders landing links and base primitives", () => {
@@ -21,5 +22,12 @@ describe("UI Foundation", () => {
     );
     expect(screen.getByRole("button", { name: "Save" })).toBeInTheDocument();
     expect(screen.getByText("Published")).toBeInTheDocument();
+  });
+
+  it("applies error styling and aria-invalid when Input error prop is true", () => {
+    render(<Input aria-label="Email" error />);
+    const input = screen.getByLabelText("Email");
+    expect(input).toHaveAttribute("aria-invalid", "true");
+    expect(input.className).toContain("border-red-500");
   });
 });
