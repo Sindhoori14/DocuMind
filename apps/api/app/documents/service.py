@@ -2,14 +2,18 @@
 
 from __future__ import annotations
 
+from datetime import UTC, datetime
 from uuid import UUID
 
 from sqlalchemy import delete, func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.audit.outbox import enqueue_outbox_event
 from app.audit.service import record_audit_event
 from app.core.exceptions import DocuMindError
+from app.documents.lifecycle import validate_version_transition
 from app.documents.models import Collection, Document, DocumentCollection, DocumentVersion
+from app.documents.schemas import PublishVersionResponse
 from app.ingestion.models import IngestionJob
 from app.workspaces.models import Workspace
 
@@ -188,3 +192,106 @@ async def set_document_collections(
     )
     await session.flush()
     return epoch
+
+
+async def publish_document_version_mvp(
+    session: AsyncSession,
+    *,
+    organization_id: UUID,
+    document_id: UUID,
+    version_id: UUID,
+    actor_id: UUID,
+) -> PublishVersionResponse:
+    """Atomically archive prior published version and publish the target version (ADR-003)."""
+    doc = await get_document_in_org(
+        session,
+        organization_id=organization_id,
+        document_id=document_id,
+        include_deleted=False,
+    )
+    ver = (
+        await session.execute(
+            select(DocumentVersion).where(
+                DocumentVersion.id == version_id,
+                DocumentVersion.organization_id == organization_id,
+                DocumentVersion.document_id == document_id,
+            )
+        )
+    ).scalar_one_or_none()
+    if ver is None:
+        raise DocuMindError(
+            status_code=404,
+            code="DOCUMENT_VERSION_NOT_FOUND",
+            message="Document version not found.",
+        )
+
+    validate_version_transition(ver.lifecycle_status, "PUBLISHED")
+    if not ver.storage_key.startswith("vault/"):
+        raise DocuMindError(
+            status_code=409,
+            code="DOCUMENT_NOT_IN_VAULT",
+            message="Only vault-promoted versions may be published.",
+        )
+
+    prior_published = (
+        await session.execute(
+            select(DocumentVersion).where(
+                DocumentVersion.organization_id == organization_id,
+                DocumentVersion.document_id == document_id,
+                DocumentVersion.lifecycle_status == "PUBLISHED",
+                DocumentVersion.id != ver.id,
+            )
+        )
+    ).scalars().all()
+    for old_ver in prior_published:
+        validate_version_transition(old_ver.lifecycle_status, "ARCHIVED")
+        old_ver.lifecycle_status = "ARCHIVED"
+
+    now = datetime.now(UTC)
+    ver.lifecycle_status = "PUBLISHED"
+    ver.published_by = actor_id
+    ver.published_at = now
+    doc.published_version_id = ver.id
+
+    epoch = await bump_workspace_manifest_epoch(
+        session,
+        organization_id=organization_id,
+        workspace_id=doc.workspace_id,
+    )
+    await record_audit_event(
+        session,
+        organization_id=organization_id,
+        actor_id=actor_id,
+        action="document.published",
+        resource_type="document_version",
+        resource_id=ver.id,
+        details={
+            "document_id": str(doc.id),
+            "workspace_id": str(doc.workspace_id),
+            "version_number": ver.version_number,
+            "manifest_epoch": epoch,
+        },
+    )
+    await enqueue_outbox_event(
+        session,
+        organization_id=organization_id,
+        aggregate_type="document_version",
+        aggregate_id=ver.id,
+        event_type="document.published",
+        payload={
+            "document_id": str(doc.id),
+            "workspace_id": str(doc.workspace_id),
+            "version_id": str(ver.id),
+            "version_number": ver.version_number,
+            "manifest_epoch": epoch,
+        },
+        idempotency_key=f"document.published:{ver.id}",
+    )
+    await session.flush()
+    return PublishVersionResponse(
+        document_id=doc.id,
+        version_id=ver.id,
+        lifecycle_status=ver.lifecycle_status,
+        published_version_id=ver.id,
+        manifest_epoch=epoch,
+    )

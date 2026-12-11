@@ -27,6 +27,7 @@ from app.documents.schemas import (
     DocumentOut,
     DocumentVersionOut,
     IngestionJobOut,
+    PublishVersionResponse,
     UploadCompleteResponse,
     UploadInitRequest,
     UploadInitResponse,
@@ -36,6 +37,7 @@ from app.documents.service import (
     list_document_ingestion_jobs,
     list_document_versions,
     list_workspace_documents,
+    publish_document_version_mvp,
     set_document_collections,
 )
 from app.documents.upload_service import complete_document_upload, init_document_upload
@@ -390,3 +392,32 @@ async def get_download_url_endpoint(
             message="Document version is not yet promoted to private vault.",
         )
     return {"download_url": storage.generate_presigned_get_url(ver.storage_key)}
+
+
+@router.post(
+    "/documents/{document_id}/versions/{version_id}/publish",
+    response_model=PublishVersionResponse,
+)
+async def publish_document_version_endpoint(
+    document_id: UUID,
+    version_id: UUID,
+    principal: AuthPrincipal = Depends(get_tenant_principal),
+    session: AsyncSession = Depends(get_db_session),
+) -> PublishVersionResponse:
+    assert principal.organization_id is not None
+    doc = await get_document_in_org(
+        session, organization_id=principal.organization_id, document_id=document_id
+    )
+    await verify_workspace_permission(
+        session,
+        principal=principal,
+        workspace_id=doc.workspace_id,
+        permission_code="document:publish_mvp",
+    )
+    return await publish_document_version_mvp(
+        session,
+        organization_id=principal.organization_id,
+        document_id=document_id,
+        version_id=version_id,
+        actor_id=principal.user.id,
+    )
