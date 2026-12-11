@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from datetime import UTC, datetime
+from typing import Any
 from uuid import UUID
 
 from sqlalchemy import delete, func, select, update
@@ -11,6 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.audit.outbox import enqueue_outbox_event
 from app.audit.service import record_audit_event
 from app.core.exceptions import DocuMindError
+from app.core.storage import ObjectStorageClient
 from app.documents.lifecycle import validate_version_transition
 from app.documents.models import Collection, Document, DocumentCollection, DocumentVersion
 from app.documents.schemas import PublishVersionResponse
@@ -295,3 +297,118 @@ async def publish_document_version_mvp(
         published_version_id=ver.id,
         manifest_epoch=epoch,
     )
+
+
+async def soft_delete_document(
+    session: AsyncSession,
+    *,
+    organization_id: UUID,
+    document_id: UUID,
+    actor_id: UUID,
+) -> dict[str, Any]:
+    """Soft-delete a document unless under legal hold, bumping manifest_epoch (ADR-013)."""
+    doc = await get_document_in_org(
+        session,
+        organization_id=organization_id,
+        document_id=document_id,
+        include_deleted=False,
+    )
+    if doc.legal_hold:
+        raise DocuMindError(
+            status_code=409,
+            code="DOCUMENT_UNDER_LEGAL_HOLD",
+            message="Document cannot be deleted while under legal hold.",
+        )
+
+    doc.is_deleted = True
+    doc.deleted_at = datetime.now(UTC)
+
+    epoch = await bump_workspace_manifest_epoch(
+        session,
+        organization_id=organization_id,
+        workspace_id=doc.workspace_id,
+    )
+    await record_audit_event(
+        session,
+        organization_id=organization_id,
+        actor_id=actor_id,
+        action="document.soft_deleted",
+        resource_type="document",
+        resource_id=doc.id,
+        details={"workspace_id": str(doc.workspace_id), "manifest_epoch": epoch},
+    )
+    await enqueue_outbox_event(
+        session,
+        organization_id=organization_id,
+        aggregate_type="document",
+        aggregate_id=doc.id,
+        event_type="document.soft_deleted",
+        payload={
+            "document_id": str(doc.id),
+            "workspace_id": str(doc.workspace_id),
+            "manifest_epoch": epoch,
+        },
+        idempotency_key=f"document.soft_deleted:{doc.id}",
+    )
+    await session.flush()
+    return {
+        "document_id": str(doc.id),
+        "is_deleted": True,
+        "manifest_epoch": epoch,
+    }
+
+
+async def purge_deleted_documents_and_gc(
+    session: AsyncSession,
+    *,
+    storage: ObjectStorageClient,
+    organization_id: UUID,
+    retention_cutoff: datetime | None = None,
+    limit: int = 100,
+) -> int:
+    """Hard-delete expired non-held documents and purge their object-storage keys (ADR-013)."""
+    stmt = (
+        select(Document)
+        .where(
+            Document.organization_id == organization_id,
+            Document.is_deleted.is_(True),
+            Document.legal_hold.is_(False),
+            Document.deleted_at.is_not(None),
+        )
+        .order_by(Document.deleted_at.asc())
+        .limit(limit)
+    )
+    if retention_cutoff is not None:
+        stmt = stmt.where(Document.deleted_at <= retention_cutoff)
+
+    docs = (await session.execute(stmt)).scalars().all()
+    if not docs:
+        return 0
+
+    keys_to_delete: list[str] = []
+    for doc in docs:
+        ver_keys = (
+            await session.execute(
+                select(DocumentVersion.storage_key).where(
+                    DocumentVersion.organization_id == organization_id,
+                    DocumentVersion.document_id == doc.id,
+                )
+            )
+        ).scalars().all()
+        keys_to_delete.extend(k for k in ver_keys if k)
+
+        await record_audit_event(
+            session,
+            organization_id=organization_id,
+            actor_id=None,
+            action="document.purged",
+            resource_type="document",
+            resource_id=doc.id,
+            details={"workspace_id": str(doc.workspace_id), "object_count": len(ver_keys)},
+        )
+        await session.delete(doc)
+
+    await session.flush()
+    for key in dict.fromkeys(keys_to_delete):
+        storage.delete_object(key)
+    return len(docs)

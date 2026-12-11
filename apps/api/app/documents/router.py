@@ -39,6 +39,7 @@ from app.documents.service import (
     list_workspace_documents,
     publish_document_version_mvp,
     set_document_collections,
+    soft_delete_document,
 )
 from app.documents.upload_service import complete_document_upload, init_document_upload
 from app.rbac.dependencies import require_workspace_permission, verify_workspace_permission
@@ -419,5 +420,29 @@ async def publish_document_version_endpoint(
         organization_id=principal.organization_id,
         document_id=document_id,
         version_id=version_id,
+        actor_id=principal.user.id,
+    )
+
+
+@router.delete("/documents/{document_id}")
+async def soft_delete_document_endpoint(
+    document_id: UUID,
+    principal: AuthPrincipal = Depends(get_tenant_principal),
+    session: AsyncSession = Depends(get_db_session),
+) -> dict[str, object]:
+    assert principal.organization_id is not None
+    doc = await get_document_in_org(
+        session, organization_id=principal.organization_id, document_id=document_id
+    )
+    await verify_workspace_permission(
+        session,
+        principal=principal,
+        workspace_id=doc.workspace_id,
+        permission_code="document:delete",
+    )
+    return await soft_delete_document(
+        session,
+        organization_id=principal.organization_id,
+        document_id=document_id,
         actor_id=principal.user.id,
     )
