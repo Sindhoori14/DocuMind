@@ -9,6 +9,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth.dependencies import AuthPrincipal, get_tenant_principal
 from app.core.database import get_db_session
+from app.core.exceptions import DocuMindError
+from app.core.storage import ObjectStorageClient, get_storage_client
 from app.documents.collections_service import (
     CollectionCreate,
     CollectionOut,
@@ -25,6 +27,9 @@ from app.documents.schemas import (
     DocumentOut,
     DocumentVersionOut,
     IngestionJobOut,
+    UploadCompleteResponse,
+    UploadInitRequest,
+    UploadInitResponse,
 )
 from app.documents.service import (
     get_document_in_org,
@@ -33,6 +38,7 @@ from app.documents.service import (
     list_workspace_documents,
     set_document_collections,
 )
+from app.documents.upload_service import complete_document_upload, init_document_upload
 from app.rbac.dependencies import require_workspace_permission, verify_workspace_permission
 
 router = APIRouter(tags=["documents", "collections"])
@@ -293,3 +299,94 @@ async def update_document_collections_endpoint(
         actor_id=principal.user.id,
     )
     return {"manifest_epoch": epoch}
+
+
+@router.post(
+    "/workspaces/{workspace_id}/documents/uploads/init",
+    response_model=UploadInitResponse,
+    status_code=status.HTTP_201_CREATED,
+)
+async def init_upload_endpoint(
+    workspace_id: UUID,
+    payload: UploadInitRequest,
+    principal: AuthPrincipal = Depends(require_workspace_permission("document:create")),
+    session: AsyncSession = Depends(get_db_session),
+    storage: ObjectStorageClient = Depends(get_storage_client),
+) -> UploadInitResponse:
+    assert principal.organization_id is not None
+    return await init_document_upload(
+        session,
+        storage=storage,
+        organization_id=principal.organization_id,
+        workspace_id=workspace_id,
+        user_id=principal.user.id,
+        payload=payload,
+    )
+
+
+@router.post(
+    "/documents/{document_id}/versions/{version_id}/complete",
+    response_model=UploadCompleteResponse,
+)
+async def complete_upload_endpoint(
+    document_id: UUID,
+    version_id: UUID,
+    principal: AuthPrincipal = Depends(get_tenant_principal),
+    session: AsyncSession = Depends(get_db_session),
+    storage: ObjectStorageClient = Depends(get_storage_client),
+) -> UploadCompleteResponse:
+    assert principal.organization_id is not None
+    doc = await get_document_in_org(
+        session, organization_id=principal.organization_id, document_id=document_id
+    )
+    await verify_workspace_permission(
+        session,
+        principal=principal,
+        workspace_id=doc.workspace_id,
+        permission_code="document:create",
+    )
+    return await complete_document_upload(
+        session,
+        storage=storage,
+        organization_id=principal.organization_id,
+        document_id=document_id,
+        version_id=version_id,
+        user_id=principal.user.id,
+    )
+
+
+@router.get("/documents/{document_id}/download-url")
+async def get_download_url_endpoint(
+    document_id: UUID,
+    principal: AuthPrincipal = Depends(get_tenant_principal),
+    session: AsyncSession = Depends(get_db_session),
+    storage: ObjectStorageClient = Depends(get_storage_client),
+) -> dict[str, str]:
+    assert principal.organization_id is not None
+    doc = await get_document_in_org(
+        session, organization_id=principal.organization_id, document_id=document_id
+    )
+    await verify_workspace_permission(
+        session,
+        principal=principal,
+        workspace_id=doc.workspace_id,
+        permission_code="document:read",
+    )
+    target_version_id = doc.published_version_id or doc.current_version_id
+    if target_version_id is None:
+        raise DocuMindError(
+            status_code=404,
+            code="DOCUMENT_VERSION_NOT_FOUND",
+            message="No downloadable version exists for this document.",
+        )
+    versions = await list_document_versions(
+        session, organization_id=principal.organization_id, document_id=doc.id
+    )
+    ver = next((v for v in versions if v.id == target_version_id), None)
+    if ver is None or not ver.storage_key.startswith("vault/"):
+        raise DocuMindError(
+            status_code=409,
+            code="DOCUMENT_NOT_IN_VAULT",
+            message="Document version is not yet promoted to private vault.",
+        )
+    return {"download_url": storage.generate_presigned_get_url(ver.storage_key)}
