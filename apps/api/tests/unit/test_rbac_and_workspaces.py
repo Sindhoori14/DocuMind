@@ -55,3 +55,31 @@ async def test_workspace_creation_custom_role_and_epoch_bumps(api_client: AsyncC
     ws_after = await api_client.get(f"/api/v1/workspaces/{ws['id']}", headers=headers)
     assert ws_after.status_code == 200
     assert ws_after.json()["perm_epoch"] == 2
+
+
+async def test_duplicate_custom_role_returns_409(api_client: AsyncClient) -> None:
+    reg = await api_client.post(
+        "/api/v1/auth/register",
+        json={
+            "email": "duprole@corp.com",
+            "password": "StrongPassword!123",
+            "full_name": "Dup Role Admin",
+            "organization_name": "Dup Role Inc",
+        },
+    )
+    assert reg.status_code == 201
+    token = reg.json()["access_token"]
+    org_id = reg.json()["user"]["active_organization"]["id"]
+    headers = {"Authorization": f"Bearer {token}", "X-Organization-ID": org_id}
+
+    payload = {
+        "name": "compliance-reviewer",
+        "scope": "workspace",
+        "permission_codes": ["workspace:read", "document:read"],
+    }
+    first = await api_client.post("/api/v1/roles", headers=headers, json=payload)
+    assert first.status_code == 201
+
+    dup = await api_client.post("/api/v1/roles", headers=headers, json=payload)
+    assert dup.status_code == 409
+    assert dup.json()["error"]["code"] == "ROLE_ALREADY_EXISTS"
