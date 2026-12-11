@@ -47,7 +47,13 @@ class ObjectStorageClient(Protocol):
 
     def read_object_prefix(self, key: str, num_bytes: int = 8192) -> bytes: ...
 
+    def read_object_bytes(self, key: str, *, max_bytes: int = 52_428_800) -> bytes: ...
+
     def promote_to_vault(self, quarantine_key: str, vault_key: str) -> None: ...
+
+    def put_object_bytes(
+        self, key: str, data: bytes, *, content_type: str = "application/json"
+    ) -> None: ...
 
     def delete_object(self, key: str) -> None: ...
 
@@ -103,6 +109,24 @@ class S3StorageClient:
         data: bytes = resp["Body"].read()
         return data
 
+    def read_object_bytes(self, key: str, *, max_bytes: int = 52_428_800) -> bytes:
+        resp = self._client.get_object(Bucket=self._bucket, Key=key)
+        body = resp["Body"]
+        try:
+            chunks: list[bytes] = []
+            total = 0
+            while True:
+                chunk: bytes = body.read(65536)
+                if not chunk:
+                    break
+                total += len(chunk)
+                if total > max_bytes:
+                    raise ValueError(f"Object exceeds maximum allowed byte limit ({max_bytes})")
+                chunks.append(chunk)
+            return b"".join(chunks)
+        finally:
+            body.close()
+
     def promote_to_vault(self, quarantine_key: str, vault_key: str) -> None:
         self._client.copy_object(
             Bucket=self._bucket,
@@ -111,5 +135,20 @@ class S3StorageClient:
         )
         self._client.delete_object(Bucket=self._bucket, Key=quarantine_key)
 
+    def put_object_bytes(
+        self, key: str, data: bytes, *, content_type: str = "application/json"
+    ) -> None:
+        self._client.put_object(
+            Bucket=self._bucket,
+            Key=key,
+            Body=data,
+            ContentType=content_type,
+        )
+
     def delete_object(self, key: str) -> None:
         self._client.delete_object(Bucket=self._bucket, Key=key)
+
+
+def get_storage_client() -> ObjectStorageClient:
+    """FastAPI dependency returning the private object storage client."""
+    return S3StorageClient()
