@@ -6,12 +6,14 @@ import uuid
 from datetime import datetime
 
 from sqlalchemy import (
+    BigInteger,
     Boolean,
     CheckConstraint,
     DateTime,
     ForeignKey,
     ForeignKeyConstraint,
     Index,
+    Integer,
     String,
     Text,
     UniqueConstraint,
@@ -125,3 +127,64 @@ class DocumentCollection(Base, TenantMixin):
     workspace_id: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), nullable=False)
     document_id: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True)
     collection_id: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True)
+
+
+class DocumentVersion(Base, UUIDv7PrimaryKeyMixin, TenantMixin, TimestampMixin):
+    """Immutable document file snapshot & controlled lifecycle state (ADR-003)."""
+
+    __tablename__ = "document_versions"
+    __table_args__ = (
+        UniqueConstraint("organization_id", "workspace_id", "id", name="uq_ver_org_ws_id"),
+        UniqueConstraint(
+            "organization_id",
+            "workspace_id",
+            "document_id",
+            "id",
+            name="uq_ver_org_ws_doc_id",
+        ),
+        UniqueConstraint("document_id", "version_number", name="uq_ver_doc_num"),
+        CheckConstraint("version_number >= 1", name="ck_ver_number_positive"),
+        CheckConstraint("file_size_bytes >= 0", name="ck_ver_size_nonneg"),
+        CheckConstraint(
+            "lifecycle_status IN ("
+            "'UPLOADING','QUARANTINED','PROCESSING','FAILED',"
+            "'DRAFT','IN_REVIEW','REJECTED','APPROVED','PUBLISHED','ARCHIVED'"
+            ")",
+            name="ck_ver_lifecycle_status",
+        ),
+        ForeignKeyConstraint(
+            ["organization_id", "workspace_id", "document_id"],
+            ["documents.organization_id", "documents.workspace_id", "documents.id"],
+            name="fk_ver_document",
+            ondelete="CASCADE",
+        ),
+        Index("idx_doc_versions_doc_status", "document_id", "lifecycle_status"),
+        Index("idx_doc_versions_org_sha256", "organization_id", "sha256_hash"),
+    )
+
+    organization_id: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), nullable=False)
+    workspace_id: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), nullable=False)
+    document_id: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), nullable=False)
+    version_number: Mapped[int] = mapped_column(Integer, nullable=False)
+    storage_key: Mapped[str] = mapped_column(Text, nullable=False)
+    filename: Mapped[str] = mapped_column(String(255), nullable=False)
+    mime_type: Mapped[str] = mapped_column(String(150), nullable=False)
+    file_size_bytes: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    sha256_hash: Mapped[str] = mapped_column(String(64), nullable=False)
+    page_count: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    extracted_artifact_id: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid(as_uuid=True), nullable=True
+    )
+    lifecycle_status: Mapped[str] = mapped_column(String(32), nullable=False, default="UPLOADING")
+    error_message: Mapped[str | None] = mapped_column(Text, nullable=True)
+    uploaded_by: Mapped[uuid.UUID] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("users.id", ondelete="RESTRICT"),
+        nullable=False,
+    )
+    published_by: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("users.id", ondelete="RESTRICT"),
+        nullable=True,
+    )
+    published_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
