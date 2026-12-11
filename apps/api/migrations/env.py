@@ -21,6 +21,7 @@ from app.documents.models import (  # noqa: F401
     DocumentCollection,
     DocumentVersion,
 )
+from app.ingestion.models import IngestionJob  # noqa: F401
 from app.rbac.models import Permission, Role, RolePermission  # noqa: F401
 from app.tenancy.models import Organization, OrganizationMembership  # noqa: F401
 from app.users.models import Invitation  # noqa: F401
