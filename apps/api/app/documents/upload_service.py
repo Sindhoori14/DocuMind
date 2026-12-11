@@ -28,6 +28,7 @@ from app.documents.schemas import (
     UploadInitResponse,
 )
 from app.documents.service import set_document_collections
+from app.documents.validation import validate_uploaded_bytes
 from app.ingestion.models import IngestionJob
 
 MAX_UPLOAD_BYTES = 50 * 1024 * 1024
@@ -247,6 +248,16 @@ async def complete_document_upload(
         )
     ).scalar_one()
 
+    try:
+        validated_pages = validate_uploaded_bytes(doc_type=doc.doc_type, raw_bytes=raw_bytes)
+    except DocuMindError as exc:
+        ver.lifecycle_status = "FAILED"
+        ver.error_message = exc.message
+        with contextlib.suppress(Exception):
+            storage.delete_object(quarantine_key)
+        await session.commit()
+        raise
+
     vault_key = build_vault_key(
         organization_id=organization_id,
         workspace_id=ver.workspace_id,
@@ -260,6 +271,7 @@ async def complete_document_upload(
     ver.storage_key = vault_key
     ver.sha256_hash = actual_sha256
     ver.file_size_bytes = actual_size
+    ver.page_count = validated_pages
     ver.lifecycle_status = "PROCESSING"
 
     job = IngestionJob(
