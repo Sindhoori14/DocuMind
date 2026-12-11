@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import HomePage from "@/app/page";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
 
 describe("UI Foundation", () => {
   it("renders landing links and base primitives", () => {
@@ -17,9 +18,31 @@ describe("UI Foundation", () => {
       <div>
         <Button variant="outline">Save</Button>
         <Badge variant="success">Published</Badge>
+        <Badge variant="outline">Draft</Badge>
       </div>,
     );
     expect(screen.getByRole("button", { name: "Save" })).toBeInTheDocument();
     expect(screen.getByText("Published")).toBeInTheDocument();
+    expect(screen.getByText("Draft")).toHaveClass("border-slate-300");
+  });
+
+  it("applies error styling and aria-invalid when Input error prop is true", () => {
+    render(<Input aria-label="Email" error />);
+    const input = screen.getByLabelText("Email");
+    expect(input).toHaveAttribute("aria-invalid", "true");
+    expect(input.className).toContain("border-red-500");
+  });
+
+  it("renders Card with CardFooter", () => {
+    render(
+      <Card>
+        <CardHeader>
+          <CardTitle>Title</CardTitle>
+        </CardHeader>
+        <CardContent>Body</CardContent>
+        <CardFooter>Footer Actions</CardFooter>
+      </Card>,
+    );
+    expect(screen.getByText("Footer Actions")).toBeInTheDocument();
   });
 });

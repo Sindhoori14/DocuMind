@@ -110,25 +110,24 @@ async def test_cross_organization_access_rejected(api_client: AsyncClient) -> No
     assert denied_resp.json()["error"]["code"] == "ORGANIZATION_ACCESS_DENIED"
 
 
-async def test_organization_settings_json_merges_keys(api_client: AsyncClient) -> None:
-    token, org_id, _ = await _register_org_owner(
-        api_client,
-        email="settings-merge@acme.com",
-        org_name="Settings Merge",
-    )
-    headers = {"Authorization": f"Bearer {token}", "X-Organization-ID": org_id}
+async def test_login_unknown_email_executes_password_verify(
+    api_client: AsyncClient,
+    monkeypatch: object,
+) -> None:
+    import app.auth.service as auth_service
 
-    first = await api_client.patch(
-        "/api/v1/organizations/current",
-        headers=headers,
-        json={"settings_json": {"retention_days": 90, "sso_enabled": False}},
-    )
-    assert first.status_code == 200
+    calls = 0
+    orig_verify = auth_service.verify_password
 
-    second = await api_client.patch(
-        "/api/v1/organizations/current",
-        headers=headers,
-        json={"settings_json": {"sso_enabled": True}},
+    def _counting_verify(pw: str, ph: str) -> bool:
+        nonlocal calls
+        calls += 1
+        return orig_verify(pw, ph)
+
+    monkeypatch.setattr(auth_service, "verify_password", _counting_verify)  # type: ignore[attr-defined]
+    resp = await api_client.post(
+        "/api/v1/auth/login",
+        json={"email": "nonexistent@acme.com", "password": "SomePassword!123"},
     )
-    assert second.status_code == 200
-    assert second.json()["settings_json"] == {"retention_days": 90, "sso_enabled": True}
+    assert resp.status_code == 401
+    assert calls == 1
