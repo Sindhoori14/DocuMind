@@ -14,7 +14,7 @@ from app.audit.models import AuditLog, ExternalDelivery, OutboxEvent, ProcessedE
 from app.auth.models import RefreshToken, User  # noqa: F401
 from app.core.config import get_settings
 from app.core.models import Base
-from app.documents.models import Collection  # noqa: F401
+from app.documents.models import Collection, Document, DocumentCollection  # noqa: F401
 from app.rbac.models import Permission, Role, RolePermission  # noqa: F401
 from app.tenancy.models import Organization, OrganizationMembership  # noqa: F401
 from app.users.models import Invitation  # noqa: F401

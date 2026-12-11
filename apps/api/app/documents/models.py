@@ -3,9 +3,13 @@
 from __future__ import annotations
 
 import uuid
+from datetime import datetime
 
 from sqlalchemy import (
+    Boolean,
     CheckConstraint,
+    DateTime,
+    ForeignKey,
     ForeignKeyConstraint,
     Index,
     String,
@@ -55,3 +59,69 @@ class Collection(Base, UUIDv7PrimaryKeyMixin, TenantMixin, TimestampMixin):
     name: Mapped[str] = mapped_column(String(150), nullable=False)
     description: Mapped[str | None] = mapped_column(Text, nullable=True)
     visibility: Mapped[str] = mapped_column(String(32), nullable=False, default="workspace")
+
+
+class Document(Base, UUIDv7PrimaryKeyMixin, TenantMixin, TimestampMixin):
+    """Logical enterprise document anchored to workspace with legal_hold and soft-delete."""
+
+    __tablename__ = "documents"
+    __table_args__ = (
+        UniqueConstraint("organization_id", "workspace_id", "id", name="uq_doc_org_ws_id"),
+        UniqueConstraint("workspace_id", "slug", name="uq_doc_ws_slug"),
+        CheckConstraint("visibility IN ('workspace', 'restricted')", name="ck_doc_visibility"),
+        CheckConstraint(
+            "doc_type IN ('pdf', 'docx', 'xlsx', 'csv', 'txt', 'md')",
+            name="ck_doc_type",
+        ),
+        ForeignKeyConstraint(
+            ["organization_id", "workspace_id"],
+            ["workspaces.organization_id", "workspaces.id"],
+            name="fk_doc_workspace",
+            ondelete="CASCADE",
+        ),
+        Index("idx_doc_org_ws_deleted", "organization_id", "workspace_id", "is_deleted"),
+    )
+
+    organization_id: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), nullable=False)
+    workspace_id: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), nullable=False)
+    title: Mapped[str] = mapped_column(String(255), nullable=False)
+    slug: Mapped[str] = mapped_column(String(160), nullable=False)
+    doc_type: Mapped[str] = mapped_column(String(32), nullable=False)
+    visibility: Mapped[str] = mapped_column(String(32), nullable=False, default="workspace")
+    current_version_id: Mapped[uuid.UUID | None] = mapped_column(Uuid(as_uuid=True), nullable=True)
+    published_version_id: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid(as_uuid=True), nullable=True
+    )
+    created_by: Mapped[uuid.UUID] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("users.id", ondelete="RESTRICT"),
+        nullable=False,
+    )
+    is_deleted: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    legal_hold: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+
+
+class DocumentCollection(Base, TenantMixin):
+    """Many-to-many document categorization enforcing same-org/same-workspace composite FKs."""
+
+    __tablename__ = "document_collections"
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["organization_id", "workspace_id", "document_id"],
+            ["documents.organization_id", "documents.workspace_id", "documents.id"],
+            name="fk_doccol_doc",
+            ondelete="CASCADE",
+        ),
+        ForeignKeyConstraint(
+            ["organization_id", "workspace_id", "collection_id"],
+            ["collections.organization_id", "collections.workspace_id", "collections.id"],
+            name="fk_doccol_col",
+            ondelete="CASCADE",
+        ),
+    )
+
+    organization_id: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), nullable=False)
+    workspace_id: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), nullable=False)
+    document_id: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True)
+    collection_id: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True)
