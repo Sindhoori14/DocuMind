@@ -38,7 +38,12 @@ class UpdateRolePermissionsRequest(BaseModel):
     permission_codes: list[str]
 
 
-@router.get("", response_model=list[RoleOut])
+@router.get(
+    "",
+    response_model=list[RoleOut],
+    summary="List organization and system roles",
+    description="Return all system and custom roles visible to the active organization.",
+)
 async def list_roles(
     principal: AuthPrincipal = Depends(require_org_permission("org:read")),
     session: AsyncSession = Depends(get_db_session),
@@ -68,7 +73,13 @@ async def list_roles(
     return result
 
 
-@router.post("", response_model=RoleOut, status_code=status.HTTP_201_CREATED)
+@router.post(
+    "",
+    response_model=RoleOut,
+    status_code=status.HTTP_201_CREATED,
+    summary="Create custom role",
+    description="Create a custom organization or workspace role with validated permissions.",
+)
 async def create_custom_role(
     payload: CreateRoleRequest,
     principal: AuthPrincipal = Depends(require_org_permission("org:manage")),
@@ -111,7 +122,12 @@ async def create_custom_role(
     )
 
 
-@router.put("/{role_id}/permissions", response_model=RoleOut)
+@router.put(
+    "/{role_id}/permissions",
+    response_model=RoleOut,
+    summary="Replace role permissions",
+    description="Replace permissions for a custom role and bump relevant permission epochs.",
+)
 async def replace_role_permissions(
     role_id: UUID,
     payload: UpdateRolePermissionsRequest,
