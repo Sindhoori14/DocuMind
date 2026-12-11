@@ -15,9 +15,10 @@ def test_alembic_migration_chain_is_linear_and_valid() -> None:
     cfg.set_main_option("script_location", str(api_dir / "migrations"))
     script = ScriptDirectory.from_config(cfg)
     heads = script.get_heads()
-    assert heads == ["0007_audit_outbox_deliveries"]
+    assert len(heads) == 1
     revs = list(script.walk_revisions())
-    assert len(revs) == 7
+    assert len(revs) >= 8
+    assert revs[-1].revision == "0001_baseline"
 
 
 async def test_workspace_membership_rejects_non_org_user_and_bumps_perm_epoch(

@@ -12,6 +12,7 @@ from app.audit.models import AuditLog, ExternalDelivery, OutboxEvent, ProcessedE
 from app.auth.models import RefreshToken, User  # noqa: F401
 from app.core.database import get_db_session
 from app.core.models import Base
+from app.documents.models import Collection  # noqa: F401
 from app.main import create_app
 from app.rbac.models import Permission, Role, RolePermission  # noqa: F401
 from app.rbac.service import seed_system_rbac
