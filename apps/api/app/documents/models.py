@@ -6,6 +6,7 @@ import uuid
 from datetime import datetime
 
 from sqlalchemy import (
+    JSON,
     BigInteger,
     Boolean,
     CheckConstraint,
@@ -18,7 +19,9 @@ from sqlalchemy import (
     Text,
     UniqueConstraint,
     Uuid,
+    func,
 )
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.core.models import Base, TenantMixin, TimestampMixin, UUIDv7PrimaryKeyMixin
@@ -188,3 +191,49 @@ class DocumentVersion(Base, UUIDv7PrimaryKeyMixin, TenantMixin, TimestampMixin):
         nullable=True,
     )
     published_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class ContentArtifact(Base, UUIDv7PrimaryKeyMixin, TenantMixin):
+    """Immutable extracted content snapshot linked to a document_version (ADR-005)."""
+
+    __tablename__ = "content_artifacts"
+    __table_args__ = (
+        UniqueConstraint(
+            "organization_id",
+            "workspace_id",
+            "document_version_id",
+            "id",
+            name="uq_artifact_org_ws_ver_id",
+        ),
+        ForeignKeyConstraint(
+            ["organization_id", "workspace_id", "document_id", "document_version_id"],
+            [
+                "document_versions.organization_id",
+                "document_versions.workspace_id",
+                "document_versions.document_id",
+                "document_versions.id",
+            ],
+            name="fk_artifact_version",
+            ondelete="CASCADE",
+        ),
+    )
+
+    organization_id: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), nullable=False)
+    workspace_id: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), nullable=False)
+    document_id: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), nullable=False)
+    document_version_id: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), nullable=False)
+    extractor_name: Mapped[str] = mapped_column(String(80), nullable=False)
+    extractor_version: Mapped[str] = mapped_column(String(40), nullable=False)
+    content_sha256: Mapped[str] = mapped_column(String(64), nullable=False)
+    extracted_text: Mapped[str] = mapped_column(Text, nullable=False)
+    blocks_json: Mapped[list[dict[str, object]]] = mapped_column(
+        JSON().with_variant(JSONB(), "postgresql"),
+        nullable=False,
+        default=list,
+    )
+    page_count: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        server_default=func.now(),
+    )

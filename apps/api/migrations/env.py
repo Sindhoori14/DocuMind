@@ -16,6 +16,7 @@ from app.core.config import get_settings
 from app.core.models import Base
 from app.documents.models import (  # noqa: F401
     Collection,
+    ContentArtifact,
     Document,
     DocumentCollection,
     DocumentVersion,
