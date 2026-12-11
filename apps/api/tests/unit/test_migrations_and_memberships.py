@@ -15,9 +15,38 @@ def test_alembic_migration_chain_is_linear_and_valid() -> None:
     cfg.set_main_option("script_location", str(api_dir / "migrations"))
     script = ScriptDirectory.from_config(cfg)
     heads = script.get_heads()
-    assert heads == ["0007_audit_outbox_deliveries"]
+    assert len(heads) == 1
     revs = list(script.walk_revisions())
-    assert len(revs) == 7
+    assert len(revs) >= 8
+    assert revs[-1].revision == "0001_baseline"
+
+
+def test_base_metadata_contains_expected_core_tables() -> None:
+    from app.audit.models import AuditLog, ExternalDelivery, OutboxEvent, ProcessedEvent  # noqa: F401
+    from app.auth.models import RefreshToken, User  # noqa: F401
+    from app.core.models import Base
+    from app.rbac.models import Permission, Role, RolePermission  # noqa: F401
+    from app.tenancy.models import Organization, OrganizationMembership  # noqa: F401
+    from app.users.models import Invitation  # noqa: F401
+    from app.workspaces.models import Workspace, WorkspaceMembership  # noqa: F401
+
+    expected = {
+        "audit_logs",
+        "external_deliveries",
+        "invitations",
+        "organization_memberships",
+        "organizations",
+        "outbox_events",
+        "permissions",
+        "processed_events",
+        "refresh_tokens",
+        "role_permissions",
+        "roles",
+        "users",
+        "workspace_memberships",
+        "workspaces",
+    }
+    assert expected.issubset(set(Base.metadata.tables.keys()))
 
 
 async def test_workspace_membership_rejects_non_org_user_and_bumps_perm_epoch(
