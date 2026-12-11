@@ -53,7 +53,15 @@ def _clear_auth_cookies(response: Response) -> None:
     response.delete_cookie(cfg.csrf_cookie_name, path="/")
 
 
-@router.post("/register", response_model=TokenResponse, status_code=status.HTTP_201_CREATED)
+@router.post(
+    "/register",
+    response_model=TokenResponse,
+    status_code=status.HTTP_201_CREATED,
+    summary="Register user and organization",
+    description=(
+        "Create a new user account, provision a tenant organization, and issue auth cookies."
+    ),
+)
 async def register(
     payload: RegisterRequest,
     response: Response,
@@ -64,7 +72,14 @@ async def register(
     return token_resp
 
 
-@router.post("/login", response_model=TokenResponse)
+@router.post(
+    "/login",
+    response_model=TokenResponse,
+    summary="Authenticate user",
+    description=(
+        "Verify email/password credentials and return an access token with refresh/CSRF cookies."
+    ),
+)
 async def login(
     payload: LoginRequest,
     response: Response,
@@ -75,7 +90,14 @@ async def login(
     return token_resp
 
 
-@router.post("/refresh", response_model=TokenResponse)
+@router.post(
+    "/refresh",
+    response_model=TokenResponse,
+    summary="Rotate refresh token",
+    description=(
+        "Validate CSRF + refresh cookie, rotate the refresh token, and issue a new access token."
+    ),
+)
 async def refresh(
     request: Request,
     response: Response,
@@ -102,7 +124,12 @@ async def refresh(
     return token_resp
 
 
-@router.post("/logout", status_code=status.HTTP_204_NO_CONTENT)
+@router.post(
+    "/logout",
+    status_code=status.HTTP_204_NO_CONTENT,
+    summary="Sign out and revoke session",
+    description="Revoke the active refresh token family and clear authentication cookies.",
+)
 async def logout(
     request: Request,
     response: Response,
@@ -117,7 +144,12 @@ async def logout(
     return response
 
 
-@router.get("/me", response_model=UserSummary)
+@router.get(
+    "/me",
+    response_model=UserSummary,
+    summary="Get current user profile",
+    description="Return the authenticated user summary from the validated Bearer access token.",
+)
 async def me(user: User = Depends(get_current_user)) -> UserSummary:
     return UserSummary(
         id=user.id,
