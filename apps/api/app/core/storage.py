@@ -9,6 +9,44 @@ import boto3
 from botocore.client import Config
 
 from app.core.config import Settings, get_settings
+from app.core.exceptions import DocuMindError
+
+ALLOWED_UPLOAD_CONTENT_TYPES: frozenset[str] = frozenset(
+    {
+        "application/pdf",
+        "text/plain",
+        "text/markdown",
+        "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+    }
+)
+
+
+def validate_upload_metadata(
+    *,
+    content_type: str,
+    size_bytes: int,
+    max_bytes: int = 50 * 1024 * 1024,
+) -> None:
+    """Validate upload MIME type and file size against platform limits."""
+    normalized = content_type.split(";")[0].strip().lower()
+    if normalized not in ALLOWED_UPLOAD_CONTENT_TYPES:
+        raise DocuMindError(
+            status_code=415,
+            code="UNSUPPORTED_MEDIA_TYPE",
+            message=f"Unsupported content type: {normalized or 'unknown'}",
+        )
+    if size_bytes <= 0:
+        raise DocuMindError(
+            status_code=400,
+            code="EMPTY_FILE_NOT_ALLOWED",
+            message="Uploaded file must not be empty.",
+        )
+    if size_bytes > max_bytes:
+        raise DocuMindError(
+            status_code=413,
+            code="FILE_TOO_LARGE",
+            message=f"Uploaded file exceeds maximum allowed size of {max_bytes} bytes.",
+        )
 
 
 def build_quarantine_key(*, organization_id: UUID, upload_id: UUID, object_uuid: UUID) -> str:
@@ -47,7 +85,13 @@ class ObjectStorageClient(Protocol):
 
     def read_object_prefix(self, key: str, num_bytes: int = 8192) -> bytes: ...
 
+    def read_object_bytes(self, key: str, *, max_bytes: int = 52_428_800) -> bytes: ...
+
     def promote_to_vault(self, quarantine_key: str, vault_key: str) -> None: ...
+
+    def put_object_bytes(
+        self, key: str, data: bytes, *, content_type: str = "application/json"
+    ) -> None: ...
 
     def delete_object(self, key: str) -> None: ...
 
@@ -103,6 +147,24 @@ class S3StorageClient:
         data: bytes = resp["Body"].read()
         return data
 
+    def read_object_bytes(self, key: str, *, max_bytes: int = 52_428_800) -> bytes:
+        resp = self._client.get_object(Bucket=self._bucket, Key=key)
+        body = resp["Body"]
+        try:
+            chunks: list[bytes] = []
+            total = 0
+            while True:
+                chunk: bytes = body.read(65536)
+                if not chunk:
+                    break
+                total += len(chunk)
+                if total > max_bytes:
+                    raise ValueError(f"Object exceeds maximum allowed byte limit ({max_bytes})")
+                chunks.append(chunk)
+            return b"".join(chunks)
+        finally:
+            body.close()
+
     def promote_to_vault(self, quarantine_key: str, vault_key: str) -> None:
         self._client.copy_object(
             Bucket=self._bucket,
@@ -111,5 +173,20 @@ class S3StorageClient:
         )
         self._client.delete_object(Bucket=self._bucket, Key=quarantine_key)
 
+    def put_object_bytes(
+        self, key: str, data: bytes, *, content_type: str = "application/json"
+    ) -> None:
+        self._client.put_object(
+            Bucket=self._bucket,
+            Key=key,
+            Body=data,
+            ContentType=content_type,
+        )
+
     def delete_object(self, key: str) -> None:
         self._client.delete_object(Bucket=self._bucket, Key=key)
+
+
+def get_storage_client() -> ObjectStorageClient:
+    """FastAPI dependency returning the private object storage client."""
+    return S3StorageClient()

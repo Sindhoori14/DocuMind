@@ -5,7 +5,6 @@ from __future__ import annotations
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, status
-from pydantic import BaseModel, Field
 from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -14,28 +13,10 @@ from app.core.database import get_db_session
 from app.core.exceptions import DocuMindError
 from app.rbac.dependencies import require_org_permission
 from app.rbac.models import Permission, Role, RolePermission
+from app.rbac.schemas import CreateRoleRequest, RoleOut, UpdateRolePermissionsRequest
 from app.rbac.service import bump_epochs_for_role_mutation, get_role_permissions
 
 router = APIRouter(prefix="/roles", tags=["rbac"])
-
-
-class RoleOut(BaseModel):
-    id: UUID
-    organization_id: UUID | None
-    name: str
-    scope: str
-    is_system: bool
-    permissions: list[str]
-
-
-class CreateRoleRequest(BaseModel):
-    name: str = Field(min_length=2, max_length=64)
-    scope: str = Field(pattern="^(org|workspace)$")
-    permission_codes: list[str] = Field(default_factory=list)
-
-
-class UpdateRolePermissionsRequest(BaseModel):
-    permission_codes: list[str]
 
 
 @router.get("", response_model=list[RoleOut])
