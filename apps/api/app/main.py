@@ -12,6 +12,7 @@ from app.auth.router import router as auth_router
 from app.core.config import Settings, get_settings
 from app.core.exceptions import register_exception_handlers
 from app.core.logging import configure_logging, request_id_ctx
+from app.documents.router import router as documents_router
 from app.health.router import router as health_router
 from app.rbac.router import router as rbac_router
 from app.tenancy.router import router as tenancy_router
@@ -58,6 +59,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(tenancy_router, prefix=v1_prefix)
     app.include_router(rbac_router, prefix=v1_prefix)
     app.include_router(workspaces_router, prefix=v1_prefix)
+    app.include_router(documents_router, prefix=v1_prefix)
     app.include_router(users_router, prefix=v1_prefix)
     app.include_router(audit_router, prefix=v1_prefix)
     return app
