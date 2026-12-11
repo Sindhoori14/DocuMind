@@ -32,4 +32,17 @@ describe("UI Foundation", () => {
     expect(input).toHaveAttribute("aria-invalid", "true");
     expect(input.className).toContain("border-red-500");
   });
+
+  it("renders Card with CardFooter", () => {
+    render(
+      <Card>
+        <CardHeader>
+          <CardTitle>Title</CardTitle>
+        </CardHeader>
+        <CardContent>Body</CardContent>
+        <CardFooter>Footer Actions</CardFooter>
+      </Card>,
+    );
+    expect(screen.getByText("Footer Actions")).toBeInTheDocument();
+  });
 });
