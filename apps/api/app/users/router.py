@@ -51,7 +51,12 @@ class AcceptInvitationRequest(BaseModel):
     token: str = Field(min_length=16, max_length=256)
 
 
-@router.get("/users/me", response_model=UserSummary)
+@router.get(
+    "/users/me",
+    response_model=UserSummary,
+    summary="Get user profile",
+    description="Return the authenticated user's profile summary.",
+)
 async def get_profile(user: User = Depends(get_current_user)) -> UserSummary:
     return UserSummary(
         id=user.id,
@@ -62,7 +67,12 @@ async def get_profile(user: User = Depends(get_current_user)) -> UserSummary:
     )
 
 
-@router.patch("/users/me", response_model=UserSummary)
+@router.patch(
+    "/users/me",
+    response_model=UserSummary,
+    summary="Update user profile",
+    description="Update the authenticated user's display name.",
+)
 async def update_profile(
     payload: UserProfileUpdate,
     user: User = Depends(get_current_user),
@@ -79,7 +89,12 @@ async def update_profile(
     )
 
 
-@router.get("/organizations/current/invitations", response_model=list[InvitationOut])
+@router.get(
+    "/organizations/current/invitations",
+    response_model=list[InvitationOut],
+    summary="List organization invitations",
+    description="List invitations for the active organization (requires org:manage).",
+)
 async def list_invitations(
     principal: AuthPrincipal = Depends(require_org_permission("org:manage")),
     session: AsyncSession = Depends(get_db_session),
@@ -109,6 +124,8 @@ async def list_invitations(
     "/organizations/current/invitations",
     response_model=InvitationCreatedOut,
     status_code=status.HTTP_201_CREATED,
+    summary="Create organization invitation",
+    description="Issue a single-use invitation token for an email address (requires org:manage).",
 )
 async def create_invitation(
     payload: CreateInvitationRequest,
@@ -140,7 +157,12 @@ async def create_invitation(
     )
 
 
-@router.post("/invitations/accept", status_code=status.HTTP_200_OK)
+@router.post(
+    "/invitations/accept",
+    status_code=status.HTTP_200_OK,
+    summary="Accept organization invitation",
+    description="Validate an invitation token and add the signed-in user to the organization.",
+)
 async def accept_invitation(
     payload: AcceptInvitationRequest,
     user: User = Depends(get_current_user),
