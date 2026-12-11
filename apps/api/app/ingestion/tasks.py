@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import Any
 from uuid import UUID
 
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.audit.outbox import enqueue_outbox_event
@@ -18,25 +19,62 @@ from app.audit.tasks import celery_app
 from app.core.database import tenant_transaction
 from app.core.exceptions import DocuMindError
 from app.core.storage import ObjectStorageClient, get_storage_client
-from app.documents.models import DocumentVersion
+from app.documents.models import ContentArtifact, Document, DocumentVersion
 from app.ingestion.job_runner import (
     begin_ingestion_job,
     complete_ingestion_job,
     fail_ingestion_job,
 )
+from app.ingestion.parsers import build_default_parser_registry
 
 ExtractionCallback = Callable[
     [AsyncSession, DocumentVersion, bytes, Path], Awaitable[tuple[int | None, UUID | None]]
 ]
 
 
-async def _default_extract(
-    _session: AsyncSession,
+async def _parse_and_persist_artifact(
+    session: AsyncSession,
     version: DocumentVersion,
-    _raw_bytes: bytes,
+    raw_bytes: bytes,
     _work_dir: Path,
+    *,
+    storage: ObjectStorageClient,
 ) -> tuple[int | None, UUID | None]:
-    return version.page_count, version.extracted_artifact_id
+    doc = (
+        await session.execute(
+            select(Document).where(
+                Document.id == version.document_id,
+                Document.organization_id == version.organization_id,
+            )
+        )
+    ).scalar_one()
+    parsed = build_default_parser_registry().parse(
+        doc.doc_type,
+        raw_bytes,
+        filename=version.filename,
+    )
+    snapshot_bytes = parsed.to_snapshot_bytes()
+    artifact_key = (
+        f"vault/{version.organization_id}/{version.workspace_id}/"
+        f"{version.document_id}/v{version.version_number}/extracted.json"
+    )
+    storage.put_object_bytes(artifact_key, snapshot_bytes, content_type="application/json")
+
+    artifact = ContentArtifact(
+        organization_id=version.organization_id,
+        workspace_id=version.workspace_id,
+        document_id=version.document_id,
+        document_version_id=version.id,
+        extractor_name=parsed.parser_name,
+        extractor_version=parsed.parser_version,
+        content_sha256=parsed.content_sha256,
+        extracted_text="\n\n".join(b.text for b in parsed.blocks if b.text),
+        blocks_json=[b.to_dict() for b in parsed.blocks],
+        page_count=parsed.page_count,
+    )
+    session.add(artifact)
+    await session.flush()
+    return parsed.page_count, artifact.id
 
 
 async def run_ingestion_job_in_tenant_tx(
@@ -50,7 +88,13 @@ async def run_ingestion_job_in_tenant_tx(
 ) -> dict[str, Any]:
     """Execute an ingestion job inside an explicit RLS-scoped transaction."""
     storage_client = storage or get_storage_client()
-    extractor = extract_fn or _default_extract
+
+    async def _default_runner(
+        s: AsyncSession, v: DocumentVersion, raw: bytes, tmp: Path
+    ) -> tuple[int | None, UUID | None]:
+        return await _parse_and_persist_artifact(s, v, raw, tmp, storage=storage_client)
+
+    extractor = extract_fn or _default_runner
     tmp_dir = Path(tempfile.mkdtemp(prefix=f"documind-ing-{job_id.hex[:8]}-"))
     try:
         try:

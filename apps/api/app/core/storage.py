@@ -51,6 +51,10 @@ class ObjectStorageClient(Protocol):
 
     def promote_to_vault(self, quarantine_key: str, vault_key: str) -> None: ...
 
+    def put_object_bytes(
+        self, key: str, data: bytes, *, content_type: str = "application/json"
+    ) -> None: ...
+
     def delete_object(self, key: str) -> None: ...
 
 
@@ -130,6 +134,16 @@ class S3StorageClient:
             Key=vault_key,
         )
         self._client.delete_object(Bucket=self._bucket, Key=quarantine_key)
+
+    def put_object_bytes(
+        self, key: str, data: bytes, *, content_type: str = "application/json"
+    ) -> None:
+        self._client.put_object(
+            Bucket=self._bucket,
+            Key=key,
+            Body=data,
+            ContentType=content_type,
+        )
 
     def delete_object(self, key: str) -> None:
         self._client.delete_object(Bucket=self._bucket, Key=key)

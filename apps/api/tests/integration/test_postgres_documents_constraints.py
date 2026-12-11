@@ -135,12 +135,12 @@ async def test_postgres_document_constraints_immutability_and_rls() -> None:
                 workspace_id=ws_a1,
                 document_id=doc_a1,
                 document_version_id=ver_a1,
-                storage_key=f"vault/{org_a}/{ws_a1}/{doc_a1}/v1/blocks.json",
-                block_count=3,
-                char_count=120,
-                parser_name="pdfplumber",
-                parser_version="0.11.0",
+                extractor_name="pdfplumber",
+                extractor_version="0.11.0",
                 content_sha256="b" * 64,
+                extracted_text="Sample handbook text",
+                blocks_json=[{"block_index": 0, "block_type": "paragraph", "text": "Sample"}],
+                page_count=1,
             )
             job = IngestionJob(
                 organization_id=org_a,
