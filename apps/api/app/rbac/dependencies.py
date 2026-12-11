@@ -38,6 +38,60 @@ def require_org_permission(permission_code: str) -> Callable[..., object]:
     return _dependency
 
 
+async def verify_workspace_permission(
+    session: AsyncSession,
+    *,
+    principal: AuthPrincipal,
+    workspace_id: UUID,
+    permission_code: str,
+) -> AuthPrincipal:
+    """Enforce a workspace-scoped permission for a dynamically resolved workspace_id."""
+    assert principal.organization_id is not None
+
+    ws = (
+        await session.execute(
+            select(Workspace).where(
+                Workspace.id == workspace_id,
+                Workspace.organization_id == principal.organization_id,
+            )
+        )
+    ).scalar_one_or_none()
+    if ws is None:
+        raise DocuMindError(
+            status_code=404,
+            code="WORKSPACE_NOT_FOUND",
+            message="Workspace not found.",
+        )
+
+    if principal.org_role in {"owner", "admin"}:
+        return principal
+
+    ws_member = (
+        await session.execute(
+            select(WorkspaceMembership).where(
+                WorkspaceMembership.organization_id == principal.organization_id,
+                WorkspaceMembership.workspace_id == workspace_id,
+                WorkspaceMembership.user_id == principal.user.id,
+            )
+        )
+    ).scalar_one_or_none()
+    if ws_member is None:
+        raise DocuMindError(
+            status_code=403,
+            code="WORKSPACE_ACCESS_DENIED",
+            message="You are not a member of this workspace.",
+        )
+
+    perms = await get_role_permissions(session, ws_member.role_id)
+    if permission_code not in perms:
+        raise DocuMindError(
+            status_code=403,
+            code="WORKSPACE_PERMISSION_DENIED",
+            message=f"Missing required workspace permission: {permission_code}",
+        )
+    return principal
+
+
 def require_workspace_permission(permission_code: str) -> Callable[..., object]:
     """Dependency enforcing a workspace-scoped permission server-side."""
 
@@ -46,51 +100,12 @@ def require_workspace_permission(permission_code: str) -> Callable[..., object]:
         principal: AuthPrincipal = Depends(get_tenant_principal),
         session: AsyncSession = Depends(get_db_session),
     ) -> AuthPrincipal:
-        assert principal.organization_id is not None
-
-        ws = (
-            await session.execute(
-                select(Workspace).where(
-                    Workspace.id == workspace_id,
-                    Workspace.organization_id == principal.organization_id,
-                )
-            )
-        ).scalar_one_or_none()
-        if ws is None:
-            raise DocuMindError(
-                status_code=404,
-                code="WORKSPACE_NOT_FOUND",
-                message="Workspace not found.",
-            )
-
-        # Org owners/admins hold implicit workspace permissions unless restricted
-        if principal.org_role in {"owner", "admin"}:
-            return principal
-
-        ws_member = (
-            await session.execute(
-                select(WorkspaceMembership).where(
-                    WorkspaceMembership.organization_id == principal.organization_id,
-                    WorkspaceMembership.workspace_id == workspace_id,
-                    WorkspaceMembership.user_id == principal.user.id,
-                )
-            )
-        ).scalar_one_or_none()
-        if ws_member is None:
-            raise DocuMindError(
-                status_code=403,
-                code="WORKSPACE_ACCESS_DENIED",
-                message="You are not a member of this workspace.",
-            )
-
-        perms = await get_role_permissions(session, ws_member.role_id)
-        if permission_code not in perms:
-            raise DocuMindError(
-                status_code=403,
-                code="WORKSPACE_PERMISSION_DENIED",
-                message=f"Missing required workspace permission: {permission_code}",
-            )
-        return principal
+        return await verify_workspace_permission(
+            session,
+            principal=principal,
+            workspace_id=workspace_id,
+            permission_code=permission_code,
+        )
 
     return _dependency
 
