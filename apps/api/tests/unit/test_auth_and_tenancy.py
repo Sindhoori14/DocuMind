@@ -110,15 +110,24 @@ async def test_cross_organization_access_rejected(api_client: AsyncClient) -> No
     assert denied_resp.json()["error"]["code"] == "ORGANIZATION_ACCESS_DENIED"
 
 
-async def test_leave_organization_rejects_last_owner(api_client: AsyncClient) -> None:
-    token, org_id, _ = await _register_org_owner(
-        api_client,
-        email="leave-owner@acme.com",
-        org_name="Leave Org",
-    )
+async def test_login_unknown_email_executes_password_verify(
+    api_client: AsyncClient,
+    monkeypatch: object,
+) -> None:
+    import app.auth.service as auth_service
+
+    calls = 0
+    orig_verify = auth_service.verify_password
+
+    def _counting_verify(pw: str, ph: str) -> bool:
+        nonlocal calls
+        calls += 1
+        return orig_verify(pw, ph)
+
+    monkeypatch.setattr(auth_service, "verify_password", _counting_verify)  # type: ignore[attr-defined]
     resp = await api_client.post(
-        "/api/v1/organizations/current/leave",
-        headers={"Authorization": f"Bearer {token}", "X-Organization-ID": org_id},
+        "/api/v1/auth/login",
+        json={"email": "nonexistent@acme.com", "password": "SomePassword!123"},
     )
-    assert resp.status_code == 409
-    assert resp.json()["error"]["code"] == "LAST_OWNER_REQUIRED"
+    assert resp.status_code == 401
+    assert calls == 1

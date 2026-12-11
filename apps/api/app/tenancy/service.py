@@ -35,7 +35,7 @@ async def update_organization(
     if payload.name is not None:
         org.name = payload.name.strip()
     if payload.settings_json is not None:
-        org.settings_json = payload.settings_json
+        org.settings_json = {**(org.settings_json or {}), **payload.settings_json}
     await session.flush()
     return org
 
@@ -70,6 +70,7 @@ async def update_organization_member(
     organization_id: UUID,
     target_user_id: UUID,
     payload: OrganizationMemberUpdate,
+    actor_org_role: str | None = None,
 ) -> OrganizationMemberOut:
     row = (
         await session.execute(
@@ -90,6 +91,12 @@ async def update_organization_member(
     member, user = row[0], row[1]
 
     if payload.org_role is not None:
+        if payload.org_role == "owner" and actor_org_role is not None and actor_org_role != "owner":
+            raise DocuMindError(
+                status_code=403,
+                code="OWNER_PRIVILEGE_REQUIRED",
+                message="Only an organization owner can assign the owner role.",
+            )
         member.org_role = payload.org_role
     if payload.status is not None:
         member.status = payload.status
